@@ -179,9 +179,136 @@ murmur_colibri_parse_channels(const char *json, size_t len, const char *communit
       out->count++;
       copy_str(c->name, sizeof(c->name), name);
       copy_str(c->topic, sizeof(c->topic), str_field(item, "description"));
+      const char *category = str_field(item, "category");
+      copy_str(c->category_rkey, sizeof(c->category_rkey),
+               fits(category, MURMUR_RKEY_MAX) ? category : "");
+      c->category[0] = '\0';
       c->text = type && strcmp(type, MURMUR_NSID_CHANNEL_TEXT) == 0;
    }
 
+   cJSON_Delete(root);
+   return true;
+}
+
+/* --- Categories --- */
+
+/* Index of the channel whose identity is `space` (any accepted form), or -1. */
+static int
+find_channel(const murmur_channel_list *list, const char *space)
+{
+   char canon[MURMUR_SPACE_REF_MAX];
+   if (!space || !murmur_colibri_canonical_space(space, canon, sizeof canon)) {
+      return -1;
+   }
+   for (int i = 0; i < list->count; i++) {
+      if (strcmp(list->items[i].space, canon) == 0) {
+         return i;
+      }
+   }
+   return -1;
+}
+
+bool
+murmur_colibri_apply_categories(const char *json, size_t len, murmur_channel_list *list)
+{
+   if (!json || !list) {
+      return false;
+   }
+   cJSON *root = cJSON_ParseWithLength(json, len);
+   const cJSON *categories = cJSON_IsObject(root) ? array_field(root, "categories") : NULL;
+   if (!categories) {
+      cJSON_Delete(root);
+      return false;
+   }
+
+   /* placed[i]: the category (by position in `categories`) channel i is
+    * drawn under, or -1. First a category's own list, first claim wins... */
+   int placed[MURMUR_CHANNELS_MAX];
+   for (int i = 0; i < list->count; i++) {
+      placed[i] = -1;
+   }
+   int k = 0;
+   const cJSON *cat;
+   cJSON_ArrayForEach(cat, categories) {
+      const char *rkey = str_field(cat, "rkey");
+      const cJSON *nested = array_field(cat, "channels");
+      if (rkey && str_field(cat, "name") && nested) {
+         const cJSON *entry;
+         cJSON_ArrayForEach(entry, nested) {
+            const int i = find_channel(list, str_field(entry, "space"));
+            if (i >= 0 && placed[i] < 0) {
+               placed[i] = k;
+            }
+         }
+      }
+      k++;
+   }
+   /* ...then the channel's own `category`, if a category has that key. */
+   for (int i = 0; i < list->count; i++) {
+      if (placed[i] >= 0 || !list->items[i].category_rkey[0]) {
+         continue;
+      }
+      k = 0;
+      cJSON_ArrayForEach(cat, categories) {
+         const char *rkey = str_field(cat, "rkey");
+         if (rkey && str_field(cat, "name") && array_field(cat, "channels") &&
+             strcmp(rkey, list->items[i].category_rkey) == 0) {
+            placed[i] = k;
+            break;
+         }
+         k++;
+      }
+   }
+
+   murmur_channel_list *out = malloc(sizeof(*out));
+   if (!out) {
+      cJSON_Delete(root);
+      return false;
+   }
+   *out = *list;
+   out->count = 0;
+   bool taken[MURMUR_CHANNELS_MAX];
+   memset(taken, 0, sizeof taken);
+
+   /* No category first, in listChannels order. */
+   for (int i = 0; i < list->count; i++) {
+      if (placed[i] < 0) {
+         out->items[out->count] = list->items[i];
+         out->items[out->count].category[0] = '\0';
+         out->count++;
+         taken[i] = true;
+      }
+   }
+   /* Then each category: the channels it lists, in its order, then any that
+    * named it themselves, in listChannels order. */
+   k = 0;
+   cJSON_ArrayForEach(cat, categories) {
+      const char *name = str_field(cat, "name");
+      const cJSON *nested = array_field(cat, "channels");
+      if (name && nested && str_field(cat, "rkey")) {
+         const cJSON *entry;
+         cJSON_ArrayForEach(entry, nested) {
+            const int i = find_channel(list, str_field(entry, "space"));
+            if (i >= 0 && !taken[i] && placed[i] == k) {
+               out->items[out->count] = list->items[i];
+               copy_str(out->items[out->count].category, MURMUR_NAME_MAX, name);
+               out->count++;
+               taken[i] = true;
+            }
+         }
+         for (int i = 0; i < list->count; i++) {
+            if (!taken[i] && placed[i] == k) {
+               out->items[out->count] = list->items[i];
+               copy_str(out->items[out->count].category, MURMUR_NAME_MAX, name);
+               out->count++;
+               taken[i] = true;
+            }
+         }
+      }
+      k++;
+   }
+   *list = *out;
+   free(out);
    cJSON_Delete(root);
    return true;
 }
