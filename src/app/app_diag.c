@@ -18,53 +18,55 @@ murmur_app_draw_diagnostics(murmur_app *app, murmur_render *r, murmur_surface_id
    const char *ca = murmur_session_ca_path();
    const char *blocker = murmur_session_blocker();
 
-   char lines[20][160];
+   /* One label and one value per row. A row is flagged when its value is the
+    * thing that blocks everything downstream, and only the value turns red. */
+   struct diag_row {
+      const char *label;
+      char value[160];
+      bool bad;
+   };
+   struct diag_row rows[16];
    int count = 0;
+#define ROW(lbl, isbad, ...)                                                      \
+   do {                                                                         \
+      rows[count].label = (lbl);                                                \
+      snprintf(rows[count].value, sizeof rows[count].value, __VA_ARGS__);       \
+      rows[count].bad = (isbad);                                                \
+      count++;                                                                  \
+   } while (0)
 
-   snprintf(lines[count++], sizeof(lines[0]), "Murmur: %s",
-            murmur_build_describe());
-   snprintf(lines[count++], sizeof(lines[0]), "Surface: %s (%dx%d) frame %u",
-            surface == MURMUR_SURFACE_DRC ? "GamePad" : "TV", m->width, m->height,
-            (unsigned) app->frames);
-   snprintf(lines[count++], sizeof(lines[0]), "Content: %s",
-            murmur_content_root() ? murmur_content_root() : "NOT FOUND");
-   snprintf(lines[count++], sizeof(lines[0]), "Data: %s",
-            murmur_data_root() ? murmur_data_root() : "NOT FOUND");
-   snprintf(lines[count++], sizeof(lines[0]), "Network: %s (%s)",
-            murmur_net_status_string(net), murmur_net_local_address());
-   snprintf(lines[count++], sizeof(lines[0]), "Trust store: %s",
-            ca ? ca : "MISSING - run `make cacert`");
-   snprintf(lines[count++], sizeof(lines[0]), "%s / %s",
-            app->sdl_version, app->curl_version);
-   snprintf(lines[count++], sizeof(lines[0]), "ATProto SDK: %s",
-            murmur_atproto_sdk_version());
-   snprintf(lines[count++], sizeof(lines[0]), "SDK status: %s",
-            murmur_atproto_status_string());
-   snprintf(lines[count++], sizeof(lines[0]), "Sign-in: %s",
-            blocker ? blocker : "available");
-   snprintf(lines[count++], sizeof(lines[0]), "Net worker: %s",
-            murmur_session_threaded() ? "background thread"
-                                      : "SYNCHRONOUS - requests stall the frame");
-
-   snprintf(lines[count++], sizeof(lines[0]), "Colibri AppView: %s",
-            MURMUR_COLIBRI_APPVIEW);
+   ROW("Murmur", false, "%s", murmur_build_describe());
+   ROW("Surface", false, "%s (%dx%d) frame %u",
+       surface == MURMUR_SURFACE_DRC ? "GamePad" : "TV", m->width, m->height,
+       (unsigned) app->frames);
+   ROW("Content", !murmur_content_root(), "%s",
+       murmur_content_root() ? murmur_content_root() : "NOT FOUND");
+   ROW("Data", !murmur_data_root(), "%s", murmur_data_root() ? murmur_data_root() : "NOT FOUND");
+   ROW("Network", net != MURMUR_NET_UP, "%s (%s)", murmur_net_status_string(net),
+       murmur_net_local_address());
+   ROW("Trust store", !ca, "%s", ca ? ca : "MISSING - run `make cacert`");
+   ROW("Libraries", false, "%s / %s", app->sdl_version, app->curl_version);
+   ROW("ATProto SDK", false, "%s", murmur_atproto_sdk_version());
+   ROW("SDK status", false, "%s", murmur_atproto_status_string());
+   ROW("Sign-in", blocker != NULL, "%s", blocker ? blocker : "available");
+   ROW("Net worker", !murmur_session_threaded(), "%s",
+       murmur_session_threaded() ? "background thread" : "SYNCHRONOUS - requests stall the frame");
+   ROW("AppView", false, "%s", MURMUR_COLIBRI_APPVIEW);
    switch (murmur_session_state()) {
       case MURMUR_AUTH_SIGNED_IN:
-         snprintf(lines[count++], sizeof(lines[0]), "Session: %s at %s",
-                  murmur_session_handle(), murmur_session_service());
+         ROW("Session", false, "%s at %s", murmur_session_handle(), murmur_session_service());
          break;
       case MURMUR_AUTH_WORKING:
-         snprintf(lines[count++], sizeof(lines[0]), "Session: request in flight");
+         ROW("Session", false, "request in flight");
          break;
       case MURMUR_AUTH_SIGNED_OUT:
       default:
-         snprintf(lines[count++], sizeof(lines[0]), "Session: signed out%s",
-                  murmur_session_has_saved() ? " (credentials stored)" : "");
+         ROW("Session", false, "signed out%s",
+             murmur_session_has_saved() ? " (credentials stored)" : "");
          break;
    }
-
-   snprintf(lines[count++], sizeof(lines[0]), "Font: %s",
-            murmur_render_has_font(r) ? "loaded" : "MISSING");
+   ROW("Font", !murmur_render_has_font(r), "%s", murmur_render_has_font(r) ? "loaded" : "MISSING");
+#undef ROW
 
    /* The GamePad panel is 480px tall and this list is long, so it drops to the
     * caption scale there rather than scrolling. The TV keeps body size. */
@@ -73,26 +75,30 @@ murmur_app_draw_diagnostics(murmur_app *app, murmur_render *r, murmur_surface_id
 
    const int top = murmur_content_top(r);
    SDL_Rect panel = { m->pad_edge, top, m->width - 2 * m->pad_edge,
-                      m->height - top - m->pad_edge - 40 };
+                      murmur_content_bottom(r) - top };
    murmur_draw_tile(r, &panel, 0.0f);
 
-   /* Squeeze the pitch so every line fits the panel instead of spilling. */
+   /* Squeeze the pitch so every row fits the panel instead of spilling. */
    int line_h = murmur_font_line_height(r, font) + m->line_gap;
    const int fit = (panel.h - 2 * m->pad_tile) / (count > 0 ? count : 1);
    if (fit < line_h) {
       line_h = fit;
    }
+   int label_w = 0;
    for (int i = 0; i < count; i++) {
-      bool bad = (strstr(lines[i], "NOT FOUND") != NULL) ||
-                 (strstr(lines[i], "MISSING") != NULL) ||
-                 (strstr(lines[i], "SYNCHRONOUS") != NULL) ||
-                 (blocker != NULL && strncmp(lines[i], "Sign-in:", 8) == 0) ||
-                 (net != MURMUR_NET_UP && strncmp(lines[i], "Network:", 8) == 0);
-
-      murmur_draw_text_wrapped(r, font, lines[i],
-                               panel.x + m->pad_tile, panel.y + m->pad_tile + i * line_h,
-                               panel.w - 2 * m->pad_tile, 1,
-                               bad ? MURMUR_COLOUR_ERROR : MURMUR_COLOUR_TEXT);
+      int w = 0;
+      murmur_text_size(r, font, rows[i].label, &w, NULL);
+      if (w > label_w) {
+         label_w = w;
+      }
    }
-
+   const int label_x = panel.x + m->pad_tile;
+   const int value_x = label_x + label_w + m->gap;
+   const int value_w = panel.x + panel.w - m->pad_tile - value_x;
+   for (int i = 0; i < count; i++) {
+      const int y = panel.y + m->pad_tile + i * line_h;
+      murmur_draw_text(r, font, rows[i].label, label_x, y, MURMUR_COLOUR_TEXT_DIM);
+      murmur_draw_text_fitted(r, font, rows[i].value, value_x, y, value_w,
+                              rows[i].bad ? MURMUR_COLOUR_ERROR : MURMUR_COLOUR_TEXT);
+   }
 }
