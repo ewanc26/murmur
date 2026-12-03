@@ -209,11 +209,17 @@ seed_cache(void)
       bool edited, extra;
    } ms[] = {
       { 40, ME_DID, ME_HANDLE, "Wren", "On my way to the estuary now, I'll post here if they're still about.", false, false },
-      { 180, "did:plc:kestrel", "kestrel.example", "Kes", "Low tide is at half four so you've got a bit of time.", false, false },
+      { 150, "did:plc:kestrel", "kestrel.example", "Kes", "Low tide is at half four so you've got a bit of time.", false, false },
+      /* 50 seconds before the one above, by the same author: one run. */
+      { 200, "did:plc:kestrel", "kestrel.example", "Kes", "They were still there ten minutes ago.", false, false },
       { 420, "did:plc:heron", "heron.example", "Grey Heron Fan", "Spoonbills! Three of them on the far mudflat, feeding in a line. Photo attached, sorry it's a bit far.", true, true },
       { 1500, "did:plc:kestrel", "kestrel.example", "Kes", "Anyone been down to the reserve this week?", false, false },
-      { 4000, ME_DID, ME_HANDLE, "Wren", "Morning all.\nFirst chiffchaff of the year in the garden today.", false, false },
-      { 9000, "did:plc:owl", "owl.example", "", "Tawny owls calling all night here. Lovely, until about 3am.", false, false },
+      { 4000, ME_DID, ME_HANDLE, "Wren", "Kettle's on.", false, false },
+      /* 100 seconds before the one above: a run of two, with the newer one's
+       * header dropped. */
+      { 4100, ME_DID, ME_HANDLE, "Wren", "Morning all.\nFirst chiffchaff of the year in the garden today.", false, false },
+      /* Yesterday evening, so a day divider falls between it and the rest. */
+      { 50000, "did:plc:owl", "owl.example", "", "Tawny owls calling all night here. Lovely, until about 3am.", false, false },
    };
    cJSON *root = cJSON_CreateObject();
    cJSON *arr = cJSON_AddArrayToObject(root, "messages");
@@ -313,17 +319,18 @@ walk(const char *prefix)
    settle(2);
    SHOT("draft");
    g_app->channel.draft[0] = '\0';
-   /* Older messages: Up three times. */
-   press(MURMUR_BTN_UP);
-   press(MURMUR_BTN_UP);
-   press(MURMUR_BTN_UP);
+   /* Older messages: Up four times, far enough back that yesterday's
+    * message and the day divider above this morning's run are on screen. */
+   for (int i = 0; i < 4; i++) {
+      press(MURMUR_BTN_UP);
+   }
    SHOT("channel-scrolled");
 
    /* A failed send: the notice strip must sit above the footer without
     * covering the newest message. */
-   press(MURMUR_BTN_DOWN);
-   press(MURMUR_BTN_DOWN);
-   press(MURMUR_BTN_DOWN);
+   for (int i = 0; i < 4; i++) {
+      press(MURMUR_BTN_DOWN);
+   }
    snprintf(g_app->notice, sizeof g_app->notice, "%s",
             "Colibri did not take that message. You may not be allowed to post in this "
             "channel; try again.");
