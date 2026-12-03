@@ -9,6 +9,8 @@ the GitHub release notes, so keep the `## [x.y.z] - date` headings exact.
 
 ### Added
 
+- A Space's channels are shown under its categories, in Colibri's order, with each category's name above its channels. If the categories cannot be fetched, the channels are listed as before. Not yet tried on a console. ([#16](https://github.com/ewanc26/murmur/pull/16))
+
 - Messages one person sends a few minutes apart are shown as one run, with their name once, and a line marks where the day changes (Today, Yesterday, or the date), as in Colibri. ([#8](https://github.com/ewanc26/murmur/pull/8))
 
 ### Changed

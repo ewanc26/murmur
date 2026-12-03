@@ -76,6 +76,7 @@ channel_row(int index, murmur_row *out, void *userdata)
    out->dim = !c->text;
    out->badge = true;
    out->badge_icon = c->text ? MURMUR_ICON_HASH : MURMUR_ICON_USERS;
+   out->section = c->category;
 }
 
 void
