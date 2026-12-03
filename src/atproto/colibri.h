@@ -40,6 +40,9 @@ extern "C" {
 
 #define MURMUR_NSID_LIST_COMMUNITIES "social.colibri.beta.actor.listCommunities"
 #define MURMUR_NSID_LIST_CHANNELS    "social.colibri.beta.community.listChannels"
+/* Not in Wolfram (no social.colibri.* lexicon is). From colibri-social/api,
+ * packages/lexicons/lexicons/social/colibri/beta/community/listCategories.json. */
+#define MURMUR_NSID_LIST_CATEGORIES  "social.colibri.beta.community.listCategories"
 #define MURMUR_NSID_LIST_MESSAGES    "social.colibri.beta.channel.listMessages"
 #define MURMUR_NSID_POLYFILL_STATUS  "social.colibri.beta.polyfill.getStatus"
 #define MURMUR_NSID_POLYFILL_WRITES  "social.colibri.beta.polyfill.applyWrites"
@@ -93,6 +96,10 @@ typedef struct {
    char space[MURMUR_SPACE_REF_MAX];   /* the channel's identity */
    char name[MURMUR_NAME_MAX];
    char topic[MURMUR_NAME_MAX];
+   /* The category the channel is drawn under, by name; empty for none. The
+    * record key is what channelView.category carries, kept to place it. */
+   char category[MURMUR_NAME_MAX];
+   char category_rkey[MURMUR_RKEY_MAX];
    /* A text channel. Voice channels are listed but cannot be opened. */
    bool text;
 } murmur_channel;
@@ -207,6 +214,19 @@ bool murmur_colibri_text_valid(const char *text);
  */
 char *murmur_colibri_send_body(bool via_pds, const char *channel, const char *repo,
                                const char *rkey, const char *text, const char *created_at);
+
+/*
+ * Put a parsed channel list into Colibri's sidebar order from a
+ * community.listCategories response: channels in no category first, in the
+ * order listChannels gave, then each category in display order with its
+ * channels in the order it lists them. Placement follows the client's
+ * normalizeChannelLayout (packages/app/src/data/channel-layout.ts): a channel
+ * belongs to the first category that lists it, else to the category its own
+ * `category` field names if that category exists, else to none. Channels a
+ * category lists that listChannels did not return are not added. Returns
+ * false, leaving `list` as it was, when the response cannot be read.
+ */
+bool murmur_colibri_apply_categories(const char *json, size_t len, murmur_channel_list *list);
 
 /*
  * Grouping, as Colibri's client does it (packages/ui/src/utils/message-groups.ts):

@@ -1094,6 +1094,55 @@ test_colibri_channels(void)
    CHECK_STR(list.items[0].topic, "Say hello");
    CHECK(list.items[0].text);
    CHECK(!list.items[1].text);
+   CHECK_STR(list.items[0].category_rkey, "");
+}
+
+static void
+test_colibri_categories(void)
+{
+   begin("Colibri: listCategories placement");
+   /* Five channels: a, b, c, d, e (CH_CANON with a suffix). b names category
+    * "talk" itself and nothing lists it; c is listed by two categories, so the
+    * first claims it; d names a category that does not exist; e is listed in
+    * the legacy form. */
+   murmur_channel_list list;
+   const char *channels =
+      "{\"channels\":["
+      "{\"space\":\"" CH_CANON "a\",\"name\":\"a\",\"type\":\"social.colibri.beta.channel.text\"},"
+      "{\"space\":\"" CH_CANON "b\",\"name\":\"b\",\"type\":\"social.colibri.beta.channel.text\",\"category\":\"talk\"},"
+      "{\"space\":\"" CH_CANON "c\",\"name\":\"c\",\"type\":\"social.colibri.beta.channel.text\"},"
+      "{\"space\":\"" CH_CANON "d\",\"name\":\"d\",\"type\":\"social.colibri.beta.channel.text\",\"category\":\"gone\"},"
+      "{\"space\":\"" CH_CANON "e\",\"name\":\"e\",\"type\":\"social.colibri.beta.channel.text\"}]}";
+   CHECK(murmur_colibri_parse_channels(channels, strlen(channels), "did:plc:owner", &list));
+   CHECK(list.count == 5);
+   CHECK_STR(list.items[1].category_rkey, "talk");
+
+   const char *cats =
+      "{\"categories\":["
+      "{\"rkey\":\"talk\",\"name\":\"Talk\",\"channels\":["
+      "{\"space\":\"" CH_CANON "c\"},{\"space\":\"" CH_LEGACY "e\"},"
+      "{\"space\":\"" CH_CANON "zzz\"}]},"
+      "{\"rkey\":\"media\",\"name\":\"Media\",\"channels\":[{\"space\":\"" CH_CANON "c\"}]}]}";
+   CHECK(murmur_colibri_apply_categories(cats, strlen(cats), &list));
+   /* a and d (unknown category) first, then Talk: c, e as it lists them, then
+    * b, which named it. Media is left empty: c went to Talk first. A listed
+    * channel listChannels did not return (zzz) is not invented. */
+   CHECK(list.count == 5);
+   CHECK_STR(list.items[0].name, "a");
+   CHECK_STR(list.items[0].category, "");
+   CHECK_STR(list.items[1].name, "d");
+   CHECK_STR(list.items[1].category, "");
+   CHECK_STR(list.items[2].name, "c");
+   CHECK_STR(list.items[2].category, "Talk");
+   CHECK_STR(list.items[3].name, "e");
+   CHECK_STR(list.items[3].category, "Talk");
+   CHECK_STR(list.items[4].name, "b");
+   CHECK_STR(list.items[4].category, "Talk");
+
+   /* An unreadable response leaves the list alone. */
+   CHECK(!murmur_colibri_apply_categories("{\"nope\":1}", 10, &list));
+   CHECK_STR(list.items[2].name, "c");
+   CHECK(list.count == 5);
 }
 
 static void
@@ -1366,6 +1415,7 @@ main(int argc, char **argv)
    test_signin_validation();
    test_colibri_spaces();
    test_colibri_channels();
+   test_colibri_categories();
    test_colibri_messages();
    test_colibri_grouping();
    test_colibri_routing();
