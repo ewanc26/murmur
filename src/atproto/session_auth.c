@@ -91,9 +91,15 @@ murmur_session_run_login(const murmur_job_input *in, murmur_job_result *r, murmu
       snprintf(g_session.service, sizeof(g_session.service), "%s", pds);
       SDL_UnlockMutex(g_session.lock);
    }
+   if (status != WF_OK) {
+      /* Which host refused it is the first thing to know: a PDS that was not
+       * discovered falls back to the default service, which only knows its
+       * own accounts. Hosts are not secrets; the password is never logged. */
+      MURMUR_LOGW("session: login failed (%d) at %s", (int) status,
+                  pds ? pds : "the default service (no PDS discovered)");
+   }
    free(pds);
    if (status != WF_OK) {
-      MURMUR_LOGW("session: login failed (%d)", (int) status);
       murmur_session_describe_failure(r, status, MURMUR_JOB_LOGIN);
       /* The PDS's own wording ("Invalid identifier or password", "A sign in
        * code has been sent to your email") says more than our guess does. */
