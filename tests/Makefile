@@ -134,7 +134,7 @@ SWEEP_SOURCES := $(filter-out \
 
 LINK_SOURCES := $(filter-out $(SRC)/main.c, $(SWEEP_SOURCES))
 
-.PHONY: all check sweep linkcheck clean
+.PHONY: all check sweep linkcheck mockup clean
 
 all: sweep linkcheck check
 
@@ -183,6 +183,22 @@ else
 		-Wl,-rpath,$(abspath $(dir $(WOLFRAM_CJSON)))
 	@echo "linkcheck ... ok"
 endif
+
+#---------------------------------------------------------------------------------
+# UI mockups: every screen drawn by the real app and renderer from invented
+# Colibri data, on the dummy video driver, saved as BMP. No network: the
+# account is marked signed in and the data comes from the SD card cache. Not a
+# console capture; tools/make-mockups.sh turns them into docs/mockups/*.png.
+#---------------------------------------------------------------------------------
+MOCKUP_BIN := $(OUT)/murmur-mockup
+MOCKUP_SOURCES := $(filter-out $(SRC)/main.c, $(SWEEP_SOURCES)) host_stubs.c linkcheck_stubs.c \
+	$(WOLFRAM_SOURCES)
+
+mockup: $(WOLFRAM_CXX_OBJ)
+	@mkdir -p $(OUT)/mockup
+	@$(CC) $(CFLAGS) -DMURMUR_E2E_HOST=1 -o $(MOCKUP_BIN) mockup_main.c $(MOCKUP_SOURCES) $(WOLFRAM_CXX_OBJ) \
+		$(LDLIBS) $(CXXRT) $(CJSON_LIBS)
+	@./$(MOCKUP_BIN) $(OUT)/mockup ../romfs/font.ttf
 
 check: $(TEST_BIN)
 	@mkdir -p $(SCRATCH)

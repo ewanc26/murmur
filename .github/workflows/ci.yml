@@ -62,6 +62,18 @@ jobs:
       - name: Unit tests and warnings sweep
         working-directory: murmur
         run: make test
+      - name: UI mockups
+        # Every screen drawn from invented data; fails if one does not open.
+        working-directory: murmur
+        env:
+          SDL_VIDEODRIVER: dummy
+        run: |
+          make -C tests mockup
+          python3 tools/make-mockups.py --out tests/build/mockup-png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mockups
+          path: murmur/tests/build/mockup-png
 
   wuhb:
     runs-on: ubuntu-latest
