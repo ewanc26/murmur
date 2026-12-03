@@ -25,6 +25,8 @@ the GitHub release notes, so keep the `## [x.y.z] - date` headings exact.
 
 - An error message no longer covers the newest message in a channel, or the last row of a list. ([#4](https://github.com/ewanc26/murmur/pull/4))
 - A long older message at the top of a channel is cut to fit instead of being left out, which had left an empty band above the rest. ([#4](https://github.com/ewanc26/murmur/pull/4))
+- Channel badges are a quiet grey with a readable # again, instead of a faint white # on amber that made every channel look half selected, and one Space colour is darker so its initial reads clearly. ([#9](https://github.com/ewanc26/murmur/pull/9))
+- An edited message that follows on from the one before no longer has "(edited)" drawn over its text. ([#9](https://github.com/ewanc26/murmur/pull/9))
 - The sign-in form fits on both screens, with its button prompts, instead of running off the bottom. ([#4](https://github.com/ewanc26/murmur/pull/4))
 - An empty Spaces or channel list no longer offers A to open, since there is nothing to open. ([#5](https://github.com/ewanc26/murmur/pull/5))
 
