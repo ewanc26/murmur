@@ -26,6 +26,7 @@
 #include "atproto/session.h"
 #include "input/input.h"
 #include "net/net.h"
+#include "ui/imagecache.h"
 #include "ui/render.h"
 #include "ui/theme.h"
 #include "util/buildinfo.h"
@@ -50,6 +51,13 @@ typedef struct {
    murmur_app *app;
    murmur_input input;
 
+   /* Colibri's media: thumbnails in a channel, and the full-size viewer, one
+    * cache per surface because a texture belongs to one renderer. */
+   murmur_imagecache *tv_thumbs;
+   murmur_imagecache *drc_thumbs;
+   murmur_imagecache *tv_viewer;
+   murmur_imagecache *drc_viewer;
+   bool images_up;
 
    bool sdl_up;
    bool ttf_up;
@@ -66,6 +74,28 @@ shutdown_all(murmur_context *ctx)
    if (ctx->app) {
       murmur_app_destroy(ctx->app);
       ctx->app = NULL;
+   }
+
+   /* Loader threads joined and textures freed while the renderers are up. */
+   murmur_imagecache **caches[] = {&ctx->drc_viewer, &ctx->tv_viewer, &ctx->drc_thumbs,
+                                   &ctx->tv_thumbs};
+   for (size_t i = 0; i < sizeof caches / sizeof caches[0]; i++) {
+      if (*caches[i]) {
+         murmur_imagecache_destroy(*caches[i]);
+         *caches[i] = NULL;
+      }
+   }
+   if (ctx->tv) {
+      murmur_render_set_thumbs(ctx->tv, NULL);
+      murmur_render_set_viewer(ctx->tv, NULL);
+   }
+   if (ctx->drc) {
+      murmur_render_set_thumbs(ctx->drc, NULL);
+      murmur_render_set_viewer(ctx->drc, NULL);
+   }
+   if (ctx->images_up) {
+      murmur_images_shutdown();
+      ctx->images_up = false;
    }
 
    /* Before murmur_atproto_shutdown(): the worker thread owns a wf_agent, so
@@ -171,6 +201,29 @@ startup(murmur_context *ctx)
     * diagnostics screen can say which. */
    murmur_session_init();
 
+   /* Media, as Cobalt starts its images: after murmur_session_init(), which
+    * resolves the trust store and seeds the TLS generator. Not fatal; without
+    * it a channel shows each picture's name where the picture would be. */
+   ctx->images_up = murmur_images_init(murmur_session_ca_path());
+   if (ctx->images_up) {
+      /* Colibri's thumbnail rendition is 320 px; a tile is never larger. */
+      ctx->tv_thumbs = murmur_imagecache_create(320, MURMUR_IMAGE_FIT_CONTAIN);
+      ctx->drc_thumbs = murmur_imagecache_create(320, MURMUR_IMAGE_FIT_CONTAIN);
+      murmur_render_set_thumbs(ctx->tv, ctx->tv_thumbs);
+      murmur_render_set_thumbs(ctx->drc, ctx->drc_thumbs);
+      /* The viewer at the surface's own height, a picture at a time. */
+      ctx->tv_viewer = murmur_imagecache_create_sized(720, MURMUR_IMAGE_FIT_CONTAIN,
+                                                      MURMUR_IMAGECACHE_VIEWER_ENTRIES,
+                                                      MURMUR_IMAGECACHE_VIEWER_LOADERS);
+      ctx->drc_viewer = murmur_imagecache_create_sized(480, MURMUR_IMAGE_FIT_CONTAIN,
+                                                       MURMUR_IMAGECACHE_VIEWER_ENTRIES,
+                                                       MURMUR_IMAGECACHE_VIEWER_LOADERS);
+      murmur_render_set_viewer(ctx->tv, ctx->tv_viewer);
+      murmur_render_set_viewer(ctx->drc, ctx->drc_viewer);
+   } else {
+      MURMUR_LOGW("media unavailable: channels show names where pictures would be");
+   }
+
    murmur_input_init(&ctx->input);
 
    ctx->app = murmur_app_create();
@@ -210,6 +263,10 @@ pump_events(murmur_context *ctx)
              * against the old GPU context has to go. */
             murmur_render_flush_text_cache(ctx->tv);
             murmur_render_flush_text_cache(ctx->drc);
+            murmur_imagecache_flush(ctx->tv_thumbs);
+            murmur_imagecache_flush(ctx->drc_thumbs);
+            murmur_imagecache_flush(ctx->tv_viewer);
+            murmur_imagecache_flush(ctx->drc_viewer);
             break;
 
          case SDL_APP_TERMINATING:
@@ -274,6 +331,12 @@ main(int argc, char **argv)
 
       const uint32_t t_tv = SDL_GetTicks();
       /* TV first (no swap), GamePad second (swaps both). */
+      /* Decoded media becomes textures here, on the main thread only. */
+      murmur_imagecache_pump(ctx.tv_thumbs, ctx.tv);
+      murmur_imagecache_pump(ctx.drc_thumbs, ctx.drc);
+      murmur_imagecache_pump(ctx.tv_viewer, ctx.tv);
+      murmur_imagecache_pump(ctx.drc_viewer, ctx.drc);
+
       murmur_render_begin(ctx.tv);
       murmur_app_draw(ctx.app, ctx.tv, MURMUR_SURFACE_TV);
       murmur_render_end(ctx.tv);

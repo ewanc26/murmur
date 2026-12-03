@@ -20,6 +20,7 @@
 #include "atproto/atproto.h"
 #include "atproto/session.h"
 #include "net/net.h"
+#include "ui/imageview.h"
 #include "ui/popup.h"
 #include "util/buildinfo.h"
 #include "util/log.h"
@@ -46,6 +47,8 @@ struct murmur_app {
    murmur_channels_view channels;
    murmur_channel_view channel;
    murmur_popup popup;
+   /* Over everything, on both surfaces, while open. */
+   murmur_imageview imageview;
 
    /* A fetch the screen asked for while another request was in flight. The
     * worker takes one job at a time, so it is fired on the first idle frame
