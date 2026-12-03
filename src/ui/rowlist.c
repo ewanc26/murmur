@@ -154,16 +154,40 @@ murmur_rowlist_draw(murmur_render *r, murmur_surface_id surface, murmur_listnav 
 
    const int gap = m->gap / 2;
    const int h = row_height(r, m);
+   const int caption_h = murmur_font_line_height(r, MURMUR_FONT_CAPTION);
+   const int heading_h = caption_h + gap;
    int y = top;
    int last_fitted = nav->scroll;
 
+   /* The heading of the row above the first on screen, so a heading is drawn
+    * where a section starts and at the top, not above every row. */
+   const char *above = NULL;
+   if (nav->scroll > 0) {
+      murmur_row prev;
+      memset(&prev, 0, sizeof prev);
+      row_fn(nav->scroll - 1, &prev, userdata);
+      above = prev.section;
+   }
+
    for (int i = nav->scroll; i < count; i++) {
-      if (y + h > bottom && i > nav->scroll) {
-         break;
-      }
       murmur_row row;
       memset(&row, 0, sizeof row);
       row_fn(i, &row, userdata);
+
+      const bool has_section = row.section && row.section[0];
+      const bool heading = has_section &&
+                           (i == nav->scroll || !above || strcmp(above, row.section) != 0);
+      const int need = (heading ? heading_h : 0) + h;
+      if (y + need > bottom && i > nav->scroll) {
+         break;
+      }
+      above = row.section;
+      if (heading) {
+         murmur_draw_text_fitted(r, MURMUR_FONT_CAPTION, row.section, m->pad_edge + m->pad_tile,
+                                 y, m->width - 2 * (m->pad_edge + m->pad_tile),
+                                 MURMUR_COLOUR_TEXT_DIM);
+         y += heading_h;
+      }
 
       SDL_Rect rect = { m->pad_edge, y, m->width - 2 * m->pad_edge, h };
       draw_row(r, &row, &rect, i == nav->selected, m);

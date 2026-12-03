@@ -30,10 +30,16 @@ typedef struct {
     * every tile an icon. `badge_icon` is a MURMUR_ICON_* glyph; without one
     * the first character of `name` is drawn instead. `badge_seed` picks a
     * stable tint (a Space's DID), so a column of Spaces is not one colour;
-    * NULL uses the accent. No badge is drawn when `badge` is false. */
+    * NULL uses the quiet chip colour. No badge is drawn when `badge` is false. */
    bool badge;
    const char *badge_icon;
    const char *badge_seed;
+
+   /* A heading the row sits under (a channel's category), or NULL/"" for
+    * none. It is drawn above the first row of a run with the same heading,
+    * and above the first row on screen, so a scrolled list still says which
+    * section it is in. Rows with one heading must be adjacent. */
+   const char *section;
 } murmur_row;
 
 typedef void (*murmur_row_fn)(int index, murmur_row *out, void *userdata);
