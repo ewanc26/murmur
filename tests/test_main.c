@@ -1487,6 +1487,49 @@ test_colibri_cache(void)
    CHECK_STR(msgs_in.items[0].author_handle, "y.test");
    CHECK(msgs_in.items[0].age[0] != '\0');
 
+   /* Media is cached without its signed links, which expire within the hour. */
+   const char *media =
+      "{\"messages\":[{\"uri\":\"u1\",\"createdAt\":\"2026-12-03T09:00:00.000Z\",\"text\":\"\","
+      "\"author\":{\"did\":\"did:plc:y\"},"
+      "\"attachments\":[{\"url\":\"" MEDIA_URL("a1", "") "\",\"previewUrl\":\"" MEDIA_URL("a1", "&variant=timeline") "\","
+      "\"mimeType\":\"image/webp\",\"name\":\"n.webp\",\"size\":9,\"width\":4,\"height\":3,"
+      "\"spoiler\":true,\"alt\":\"Alt\"}],"
+      "\"embeds\":[{\"uri\":\"https://e.test/\",\"title\":\"T\",\"siteName\":\"S\","
+      "\"image\":{\"url\":\"https://api.colibri.test/img?sig=s\"}}],"
+      "\"forward\":{\"sourceName\":\"g\",\"text\":\"ft\",\"createdAt\":\"2026-12-02T10:00:00.000Z\","
+      "\"attachments\":[]}}]}";
+   CHECK(murmur_colibri_parse_messages(media, strlen(media), CH_CANON, 1796292000, &msgs));
+   CHECK(murmur_colibri_cache_save_messages("did:plc:me", &msgs));
+   char file[512];
+   snprintf(file, sizeof file, "%s/colibri-msg-%08x.json", murmur_data_root(),
+            (unsigned) murmur_colibri_cache_hash(CH_CANON));
+   FILE *fp = fopen(file, "rb");
+   char body[8192] = {0};
+   if (fp) {
+      fread(body, 1, sizeof body - 1, fp);
+      fclose(fp);
+   }
+   CHECK(body[0] != '\0');
+   CHECK(strstr(body, "sig=") == NULL);
+   CHECK(strstr(body, "exp=") == NULL);
+   CHECK(murmur_colibri_cache_load_messages("did:plc:me", CH_CANON, 1796295600, &msgs_in));
+   const murmur_message *cm = &msgs_in.items[0];
+   CHECK(cm->attachment_count == 1 && cm->attachment_total == 1);
+   CHECK(cm->attachments[0].url[0] == '\0' && cm->attachments[0].preview[0] == '\0');
+   CHECK_STR(cm->attachments[0].key, "did%3Aplc%3Aa a1");
+   CHECK(cm->attachments[0].kind == MURMUR_MEDIA_IMAGE);
+   CHECK_STR(cm->attachments[0].name, "n.webp");
+   CHECK(cm->attachments[0].size == 9 && cm->attachments[0].width == 4 && cm->attachments[0].height == 3);
+   CHECK(cm->attachments[0].spoiler);
+   CHECK_STR(cm->attachments[0].alt, "Alt");
+   CHECK(cm->has_embed && cm->embed.image[0] == '\0');
+   CHECK_STR(cm->embed.title, "T");
+   CHECK_STR(cm->embed.site, "S");
+   CHECK(cm->forwarded);
+   CHECK_STR(cm->forward_source, "g");
+   CHECK_STR(cm->forward_text, "ft");
+   CHECK(cm->has_extra);
+
    /* Sign-out clears it. */
    murmur_colibri_cache_clear();
    CHECK(!murmur_colibri_cache_load_spaces("did:plc:me", &spaces_in));
