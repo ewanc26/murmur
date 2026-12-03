@@ -1,0 +1,1271 @@
+/*
+ * Unit tests for Murmur's platform-independent code.
+ *
+ * Scope is deliberately narrow, per AGENTS.md §10: the parts that can be tested
+ * without a console are tested properly here, and nothing pretends to stand in
+ * for a hardware pass. Rendering, input plumbing, ProcUI lifecycle and anything
+ * that talks to a PDS or to Colibri are verified on the Wii U or not at all.
+ *
+ * The session store, service normaliser, RNG, keyboard, list navigation,
+ * entropy gathering and request handshake tests are Murmur's, carried over with
+ * the code they test.
+ */
+
+#include "app/entropyview.h"
+#include "app/signin.h"
+#include "atproto/colibri.h"
+#include "atproto/session.h"
+#include "cache/colibri_cache.h"
+#include "cache/session_store.h"
+#include "input/input.h"
+#include "ui/keyboard.h"
+#include "ui/listnav.h"
+#include "util/clock.h"
+#include "util/entropy.h"
+#include "util/entropy_gather.h"
+#include "util/rng.h"
+
+#include <cJSON.h>
+#include <SDL.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+
+void murmur_test_set_root(const char *path);
+void murmur_test_log_verbose(int on);
+
+static int s_checks = 0;
+static int s_failures = 0;
+static const char *s_current = "";
+
+
+
+#define CHECK(cond)                                                            \
+   do {                                                                        \
+      s_checks++;                                                              \
+      if (!(cond)) {                                                           \
+         s_failures++;                                                         \
+         fprintf(stderr, "  FAIL %s:%d in %s: %s\n", __FILE__, __LINE__,       \
+                 s_current, #cond);                                            \
+      }                                                                        \
+   } while (0)
+
+#define CHECK_STR(actual, expected)                                            \
+   do {                                                                        \
+      s_checks++;                                                              \
+      if (strcmp((actual), (expected)) != 0) {                                 \
+         s_failures++;                                                         \
+         fprintf(stderr, "  FAIL %s:%d in %s: got \"%s\", wanted \"%s\"\n",    \
+                 __FILE__, __LINE__, s_current, (actual), (expected));         \
+      }                                                                        \
+   } while (0)
+
+static void
+begin(const char *name)
+{
+   s_current = name;
+   printf("- %s\n", name);
+}
+
+static void
+feed_scribble(murmur_gather *g, int n, int step_x, int step_y, uint32_t tick0)
+{
+   /* A zig-zag across the panel, offset every call so cells differ. */
+   for (int i = 0; i < n; i++) {
+      int x = (i * step_x) % MURMUR_GATHER_PANEL_W;
+      int y = (i * step_y) % MURMUR_GATHER_PANEL_H;
+      murmur_gather_add(g, x, y, tick0 + (uint32_t) i * 7919u);
+   }
+}
+
+static int
+hold_listener(int *port_out)
+{
+   struct sockaddr_in addr;
+   socklen_t len = sizeof(addr);
+   int fd = socket(AF_INET, SOCK_STREAM, 0);
+
+   if (fd < 0) {
+      return -1;
+   }
+   memset(&addr, 0, sizeof(addr));
+   addr.sin_family = AF_INET;
+   addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+   addr.sin_port = 0;
+   if (bind(fd, (struct sockaddr *) &addr, sizeof(addr)) != 0 || listen(fd, 4) != 0 ||
+       getsockname(fd, (struct sockaddr *) &addr, &len) != 0) {
+      close(fd);
+      return -1;
+   }
+   *port_out = ntohs(addr.sin_port);
+   return fd;
+}
+
+static void
+touch_release_at(murmur_input *in, int x, int y)
+{
+   memset(in, 0, sizeof(*in));
+   in->touch_x = x;
+   in->touch_y = y;
+   in->touch_ended = true;
+}
+
+/* --- service URL normalisation --- */
+
+static void
+test_normalise_service(void)
+{
+   begin("service URL normalisation");
+
+   char out[MURMUR_SERVICE_MAX];
+
+   /* Nothing typed falls back to the default PDS rather than failing. */
+   CHECK(murmur_session_normalise_service("", out, sizeof(out)));
+   CHECK_STR(out, murmur_session_default_service());
+
+   CHECK(murmur_session_normalise_service(NULL, out, sizeof(out)));
+   CHECK_STR(out, murmur_session_default_service());
+
+   /* A bare host gets https, because nobody is typing a scheme on a D-pad. */
+   CHECK(murmur_session_normalise_service("bsky.social", out, sizeof(out)));
+   CHECK_STR(out, "https://bsky.social");
+
+   /* Surrounding whitespace and trailing slashes both go: Wolfram builds
+    * "<base>/xrpc/<nsid>", so a trailing slash would double up. */
+   CHECK(murmur_session_normalise_service("  bsky.social/  ", out, sizeof(out)));
+   CHECK_STR(out, "https://bsky.social");
+
+   CHECK(murmur_session_normalise_service("https://pds.example.com///", out,
+                                          sizeof(out)));
+   CHECK_STR(out, "https://pds.example.com");
+
+   /* An explicit scheme is respected, including http for a PDS on the LAN. */
+   CHECK(murmur_session_normalise_service("http://10.0.0.5:3000", out, sizeof(out)));
+   CHECK_STR(out, "http://10.0.0.5:3000");
+
+   /* "://" after a path separator is not a scheme. */
+   CHECK(murmur_session_normalise_service("example.com/a://b", out, sizeof(out)));
+   CHECK_STR(out, "https://example.com/a://b");
+
+   /* Too long to hold is a refusal, not a truncation that would silently point
+    * at the wrong host. */
+   char oversized[MURMUR_SERVICE_MAX + 32];
+   memset(oversized, 'a', sizeof(oversized) - 1);
+   oversized[sizeof(oversized) - 1] = '\0';
+   CHECK(!murmur_session_normalise_service(oversized, out, sizeof(out)));
+   CHECK_STR(out, "");
+}
+
+/* --- the application RNG --- */
+
+/* A fixed stand-in for the 64 bytes `make bundle` writes to entropy.bin. */
+static void
+fill_test_seed(unsigned char seed[MURMUR_ENTROPY_SEED_SIZE], unsigned char tag)
+{
+   for (size_t i = 0; i < MURMUR_ENTROPY_SEED_SIZE; i++) {
+      seed[i] = (unsigned char) (i * 7u + tag);
+   }
+}
+
+static void
+test_rng(void)
+{
+   begin("application RNG");
+
+   unsigned char buffer[64];
+
+   /* Unseeded, it must refuse rather than return anything at all — the whole
+    * reason this module exists is that the platform's own fallback is not
+    * usable, so falling back is never the right answer. */
+   murmur_rng_shutdown();
+   CHECK(!murmur_rng_ready());
+   memset(buffer, 0xAA, sizeof(buffer));
+   CHECK(!murmur_rng_bytes(buffer, sizeof(buffer)));
+
+   /* And it zeroes the caller's buffer, so a failure cannot be mistaken for
+    * randomness by a caller that forgot to check. */
+   bool all_zero = true;
+   for (size_t i = 0; i < sizeof(buffer); i++) {
+      if (buffer[i] != 0) {
+         all_zero = false;
+      }
+   }
+   CHECK(all_zero);
+
+   /* The mbedTLS-shaped entry point must report failure in mbedTLS's terms,
+    * because this is what libcurl calls mid-handshake. */
+   CHECK(murmur_rng_mbedtls(NULL, buffer, sizeof(buffer)) != 0);
+
+   unsigned char seed[MURMUR_ENTROPY_SEED_SIZE];
+   fill_test_seed(seed, 0x11);
+   CHECK(murmur_rng_init(seed, sizeof(seed)));
+   CHECK(murmur_rng_ready());
+
+   unsigned char first[64];
+   CHECK(murmur_rng_bytes(first, sizeof(first)));
+   CHECK(murmur_rng_mbedtls(NULL, buffer, sizeof(buffer)) == 0);
+
+   /* Successive draws differ — a DRBG that returned its state verbatim would
+    * pass a "did it produce bytes" check but nothing else. */
+   CHECK(memcmp(first, buffer, sizeof(first)) != 0);
+
+   /* Re-seeding with the same seed reproduces the same stream. That is the
+    * DRBG being deterministic, which is exactly why the seed has to be
+    * rotated on every boot (see provision_entropy in atproto/atproto.c). */
+   CHECK(murmur_rng_init(seed, sizeof(seed)));
+   unsigned char again[64];
+   CHECK(murmur_rng_bytes(again, sizeof(again)));
+   CHECK(memcmp(first, again, sizeof(first)) == 0);
+
+   /* A different seed gives a different stream. */
+   unsigned char other_seed[MURMUR_ENTROPY_SEED_SIZE];
+   fill_test_seed(other_seed, 0x77);
+   CHECK(murmur_rng_init(other_seed, sizeof(other_seed)));
+   unsigned char different[64];
+   CHECK(murmur_rng_bytes(different, sizeof(different)));
+   CHECK(memcmp(first, different, sizeof(first)) != 0);
+
+   /* Rubbish input is refused rather than producing a weakly seeded generator. */
+   CHECK(!murmur_rng_init(NULL, 64));
+   CHECK(!murmur_rng_init(seed, 0));
+
+   /* Leave it seeded for the store tests that follow. */
+   CHECK(murmur_rng_init(seed, sizeof(seed)));
+   CHECK(murmur_rng_ready());
+}
+
+/* --- credential store --- */
+
+static long
+file_size(const char *path)
+{
+   FILE *f = fopen(path, "rb");
+   if (!f) {
+      return -1;
+   }
+   fseek(f, 0, SEEK_END);
+   long size = ftell(f);
+   fclose(f);
+   return size;
+}
+
+/* Read a file and report whether `needle` appears anywhere in its bytes. */
+static bool
+file_contains(const char *path, const char *needle)
+{
+   FILE *f = fopen(path, "rb");
+   if (!f) {
+      return false;
+   }
+
+   static char buffer[65536];
+   size_t len = fread(buffer, 1, sizeof(buffer) - 1, f);
+   fclose(f);
+   buffer[len] = '\0';
+
+   const size_t needle_len = strlen(needle);
+   if (needle_len == 0 || needle_len > len) {
+      return false;
+   }
+   for (size_t i = 0; i + needle_len <= len; i++) {
+      if (memcmp(buffer + i, needle, needle_len) == 0) {
+         return true;
+      }
+   }
+   return false;
+}
+
+static void
+fill_session(murmur_stored_session *s)
+{
+   memset(s, 0, sizeof(*s));
+   snprintf(s->service, sizeof(s->service), "https://pds.example.com");
+   snprintf(s->handle, sizeof(s->handle), "someone.bsky.social");
+   snprintf(s->did, sizeof(s->did), "did:plc:abcdefghijklmnopqrstuvwx");
+   snprintf(s->access_jwt, sizeof(s->access_jwt),
+            "eyJhbGciOiJIUzI1NiJ9.ACCESSTOKENPAYLOAD.signaturegoeshere");
+   snprintf(s->refresh_jwt, sizeof(s->refresh_jwt),
+            "eyJhbGciOiJIUzI1NiJ9.REFRESHTOKENPAYLOAD.othersignature");
+}
+
+static void
+test_session_store_roundtrip(const char *root)
+{
+   begin("credential store round trip");
+
+   char session_path[512];
+   snprintf(session_path, sizeof(session_path), "%s/session.dat", root);
+
+   murmur_stored_session written;
+   fill_session(&written);
+
+   CHECK(!murmur_session_store_exists());
+   CHECK(murmur_session_store_save(&written));
+   CHECK(murmur_session_store_exists());
+
+   murmur_stored_session read;
+   CHECK(murmur_session_store_load(&read));
+   CHECK_STR(read.service, written.service);
+   CHECK_STR(read.handle, written.handle);
+   CHECK_STR(read.did, written.did);
+   CHECK_STR(read.access_jwt, written.access_jwt);
+   CHECK_STR(read.refresh_jwt, written.refresh_jwt);
+
+   /* Proves file_contains is actually reading the file, so the four negative
+    * assertions below mean something rather than passing vacuously. */
+   CHECK(file_contains(session_path, "MURMURSN"));
+
+   /* The whole point of the module: AGENTS.md §7's "at minimum not in
+    * plaintext". If a token can be grepped out of the file, it failed. */
+   CHECK(!file_contains(session_path, "ACCESSTOKENPAYLOAD"));
+   CHECK(!file_contains(session_path, "REFRESHTOKENPAYLOAD"));
+   CHECK(!file_contains(session_path, "someone.bsky.social"));
+   CHECK(!file_contains(session_path, "did:plc:"));
+
+   /* Saving again must overwrite rather than append. */
+   long first = file_size(session_path);
+   CHECK(murmur_session_store_save(&written));
+   CHECK(file_size(session_path) == first);
+
+   /*
+    * A fresh nonce per save means two saves of identical credentials must not
+    * produce identical ciphertext — otherwise CTR would be reusing a keystream
+    * across writes, and the XOR of two saved sessions would leak.
+    *
+    * Compared from HEADER_BYTES onwards deliberately: the header carries the
+    * nonce, which of course differs, so including it would make this pass
+    * even if the payload were not encrypted at all.
+    */
+   enum { HEADER_BYTES = 32 };
+   static char first_bytes[512];
+   static char second_bytes[512];
+   FILE *f = fopen(session_path, "rb");
+   size_t n1 = f ? fread(first_bytes, 1, sizeof(first_bytes), f) : 0;
+   if (f) fclose(f);
+   CHECK(murmur_session_store_save(&written));
+   f = fopen(session_path, "rb");
+   size_t n2 = f ? fread(second_bytes, 1, sizeof(second_bytes), f) : 0;
+   if (f) fclose(f);
+   CHECK(n1 > (size_t) HEADER_BYTES && n1 == n2);
+   if (n1 > (size_t) HEADER_BYTES && n1 == n2) {
+      CHECK(memcmp(first_bytes + HEADER_BYTES, second_bytes + HEADER_BYTES,
+                   n1 - HEADER_BYTES) != 0);
+   }
+
+   memset(&written, 0, sizeof(written));
+   memset(&read, 0, sizeof(read));
+}
+
+static void
+test_session_store_clear(const char *root)
+{
+   begin("credential store sign-out");
+
+   char session_path[512];
+   char key_path[512];
+   snprintf(session_path, sizeof(session_path), "%s/session.dat", root);
+   snprintf(key_path, sizeof(key_path), "%s/device.key", root);
+
+   murmur_stored_session written;
+   fill_session(&written);
+   CHECK(murmur_session_store_save(&written));
+
+   CHECK(murmur_session_store_clear());
+   CHECK(!murmur_session_store_exists());
+   CHECK(file_size(session_path) == -1);
+   /* The device key goes too, so any copy of session.dat taken before signing
+    * out is left without the key it was written under. */
+   CHECK(file_size(key_path) == -1);
+
+   murmur_stored_session read;
+   CHECK(!murmur_session_store_load(&read));
+   CHECK_STR(read.handle, "");
+}
+
+static void
+test_session_store_rejects_damage(const char *root)
+{
+   begin("credential store rejects a damaged or foreign file");
+
+   char session_path[512];
+   char key_path[512];
+   snprintf(session_path, sizeof(session_path), "%s/session.dat", root);
+   snprintf(key_path, sizeof(key_path), "%s/device.key", root);
+
+   murmur_stored_session written;
+   fill_session(&written);
+   CHECK(murmur_session_store_save(&written));
+
+   /* Flip a bit in the ciphertext: the payload checksum must catch it rather
+    * than handing back a mangled token that would fail confusingly later. */
+   FILE *f = fopen(session_path, "r+b");
+   CHECK(f != NULL);
+   if (f) {
+      fseek(f, 40, SEEK_SET);
+      int byte = fgetc(f);
+      fseek(f, 40, SEEK_SET);
+      fputc(byte ^ 0x40, f);
+      fclose(f);
+   }
+
+   murmur_stored_session read;
+   CHECK(!murmur_session_store_load(&read));
+
+   /* A session file written under a different device key must be rejected,
+    * not silently decrypted into garbage. */
+   CHECK(murmur_session_store_save(&written));
+   CHECK(remove(key_path) == 0);
+   CHECK(!murmur_session_store_load(&read));
+
+   /* Something that is not a session file at all. */
+   f = fopen(session_path, "wb");
+   CHECK(f != NULL);
+   if (f) {
+      fputs("this is not a session file", f);
+      fclose(f);
+   }
+   CHECK(!murmur_session_store_load(&read));
+
+   murmur_session_store_clear();
+}
+
+static void
+test_session_store_needs_entropy(void)
+{
+   begin("credential store refuses to run without entropy");
+
+   murmur_stored_session written;
+   fill_session(&written);
+
+   /*
+    * With no seeded generator there is no safe way to mint a device key or a
+    * CTR nonce, and the platform's own fallback is the tick counter. Saving
+    * has to fail rather than produce a file whose key is guessable from the
+    * console's uptime.
+    */
+   murmur_rng_shutdown();
+   CHECK(!murmur_session_store_save(&written));
+   CHECK(!murmur_session_store_exists());
+
+   unsigned char seed[MURMUR_ENTROPY_SEED_SIZE];
+   fill_test_seed(seed, 0x11);
+   CHECK(murmur_rng_init(seed, sizeof(seed)));
+   CHECK(murmur_session_store_save(&written));
+
+   murmur_session_store_clear();
+   memset(&written, 0, sizeof(written));
+}
+
+/* --- keyboard --- */
+
+/* One frame in which exactly `btn` was pressed. */
+static murmur_input
+tap(murmur_button btn)
+{
+   murmur_input in;
+   memset(&in, 0, sizeof(in));
+   in.pressed[btn] = true;
+   in.held[btn] = true;
+   return in;
+}
+
+static void
+type_key(murmur_keyboard *kb, int row, int col)
+{
+   kb->row = row;
+   kb->col = col;
+   murmur_input in = tap(MURMUR_BTN_CONFIRM);
+   murmur_keyboard_update(kb, &in);
+}
+
+static void
+test_keyboard_typing(void)
+{
+   begin("keyboard typing and layers");
+
+   char buffer[16] = "";
+   murmur_keyboard kb;
+   murmur_keyboard_open(&kb, buffer, sizeof(buffer), false, false);
+
+   /* Row 1 is "qwertyuiop". */
+   type_key(&kb, 1, 0);
+   type_key(&kb, 1, 1);
+   CHECK_STR(buffer, "qw");
+
+   /* Function row, first key: shift. It is sticky, so both following letters
+    * come out capitalised. */
+   type_key(&kb, 4, 0);
+   type_key(&kb, 1, 0);
+   type_key(&kb, 1, 1);
+   CHECK_STR(buffer, "qwQW");
+
+   /* Shift again to go back down. */
+   type_key(&kb, 4, 0);
+   type_key(&kb, 1, 2);
+   CHECK_STR(buffer, "qwQWe");
+
+   /* Space bar is the third function key. */
+   type_key(&kb, 4, 2);
+   CHECK_STR(buffer, "qwQWe ");
+
+   /* B is backspace, without having to walk the focus to the Del key. */
+   murmur_input back = tap(MURMUR_BTN_BACK);
+   murmur_keyboard_update(&kb, &back);
+   CHECK_STR(buffer, "qwQWe");
+
+   /* Del key (fourth function key) does the same thing. */
+   type_key(&kb, 4, 3);
+   CHECK_STR(buffer, "qwQW");
+
+   /* OK and Cancel are reported to the caller rather than editing. */
+   kb.row = 4;
+   kb.col = 4;
+   murmur_input confirm = tap(MURMUR_BTN_CONFIRM);
+   CHECK(murmur_keyboard_update(&kb, &confirm) == MURMUR_KB_ACCEPTED);
+   kb.row = 4;
+   kb.col = 5;
+   CHECK(murmur_keyboard_update(&kb, &confirm) == MURMUR_KB_CANCELLED);
+   CHECK_STR(buffer, "qwQW");
+
+   /* The Emoji key swaps in a layer of multi-byte characters; typing one
+    * appends its whole UTF-8 sequence and Del removes it in one step. */
+   buffer[0] = '\0';
+   type_key(&kb, 4, 6);
+   type_key(&kb, 0, 0);
+   CHECK_STR(buffer, "\xF0\x9F\x98\x80");
+   type_key(&kb, 4, 3);
+   CHECK_STR(buffer, "");
+}
+
+/*
+ * A post's draft needs paragraph breaks, so the keyboard it is typed on has a
+ * Ret key; a handle, a password or a query is one line and keeps the wider
+ * space bar. The text renderer already breaks on '\n', so nothing else has to
+ * change for the break to survive into the card.
+ */
+static void
+test_keyboard_multiline(void)
+{
+   begin("a post's keyboard types line breaks; a one-line field has no Ret");
+
+   char buffer[32] = "";
+   murmur_keyboard kb;
+   murmur_keyboard_open(&kb, buffer, sizeof(buffer), false, true);
+
+   /* Row 1 is "qwertyuiop"; the function row is Shift, #+=, Space, Del, Ret,
+    * OK, Cancel, Emoji. */
+   type_key(&kb, 1, 0);
+   type_key(&kb, 4, 4);
+   type_key(&kb, 1, 1);
+   CHECK_STR(buffer, "q\nw");
+
+   /* B steps over a break like any other byte. */
+   murmur_input back = tap(MURMUR_BTN_BACK);
+   murmur_keyboard_update(&kb, &back);
+   CHECK_STR(buffer, "q\n");
+
+   /* The same key on a single-line field is OK, which reports to the caller
+    * and leaves the buffer alone. */
+   char single[8] = "";
+   murmur_keyboard_open(&kb, single, sizeof(single), false, false);
+   type_key(&kb, 4, 4);
+   CHECK_STR(single, "");
+}
+
+static void
+test_keyboard_bounds(void)
+{
+   begin("keyboard respects the buffer it was given");
+
+   char buffer[4] = "";
+   murmur_keyboard kb;
+   murmur_keyboard_open(&kb, buffer, sizeof(buffer), false, false);
+
+   for (int i = 0; i < 10; i++) {
+      type_key(&kb, 1, 0);
+   }
+   /* Three characters plus a terminator, and no overrun. */
+   CHECK_STR(buffer, "qqq");
+
+   /* Backspacing an empty buffer must not walk backwards out of it. */
+   char empty[8] = "";
+   murmur_keyboard_open(&kb, empty, sizeof(empty), false, false);
+   murmur_input back = tap(MURMUR_BTN_BACK);
+   murmur_keyboard_update(&kb, &back);
+   murmur_keyboard_update(&kb, &back);
+   CHECK_STR(empty, "");
+}
+
+static void
+test_keyboard_multibyte(void)
+{
+   begin("keyboard deletes whole codepoints");
+
+   /* Seeded from stored text rather than typed: display names and handles are
+    * UTF-8, and deleting one byte of a multi-byte sequence would leave a
+    * dangling continuation byte that renders as tofu. */
+   char buffer[32] = "caf\xc3\xa9";   /* "café" */
+   murmur_keyboard kb;
+   murmur_keyboard_open(&kb, buffer, sizeof(buffer), false, false);
+
+   murmur_input back = tap(MURMUR_BTN_BACK);
+   murmur_keyboard_update(&kb, &back);
+   CHECK_STR(buffer, "caf");
+}
+
+static void
+test_keyboard_display(void)
+{
+   begin("keyboard display text");
+
+   char buffer[64] = "hello";
+   murmur_keyboard kb;
+   char shown[32];
+
+   /* Plain text, with a caret so an empty field still reads as focused. */
+   murmur_keyboard_open(&kb, buffer, sizeof(buffer), false, false);
+   murmur_keyboard_display_text(&kb, shown, sizeof(shown));
+   CHECK_STR(shown, "hello_");
+
+   /* Masked: one dot per character, never the characters themselves. */
+   murmur_keyboard_open(&kb, buffer, sizeof(buffer), true, false);
+   murmur_keyboard_display_text(&kb, shown, sizeof(shown));
+   CHECK_STR(shown, "*****_");
+
+   /* A masked multi-byte string is masked per character, not per byte. */
+   char accented[32] = "caf\xc3\xa9";
+   murmur_keyboard_open(&kb, accented, sizeof(accented), true, false);
+   murmur_keyboard_display_text(&kb, shown, sizeof(shown));
+   CHECK_STR(shown, "****_");
+
+   /* Longer than the field: the tail is kept, because that is where the caret
+    * is, and the window never opens mid-codepoint. */
+   char lengthy[64] = "abcdefghijklmnopqrstuvwxyz";
+   murmur_keyboard_open(&kb, lengthy, sizeof(lengthy), false, false);
+   char narrow[8];
+   murmur_keyboard_display_text(&kb, narrow, sizeof(narrow));
+   CHECK_STR(narrow, "uvwxyz_");
+
+   /* An empty buffer is just the caret. */
+   char blank[8] = "";
+   murmur_keyboard_open(&kb, blank, sizeof(blank), false, false);
+   murmur_keyboard_display_text(&kb, shown, sizeof(shown));
+   CHECK_STR(shown, "_");
+}
+
+
+static void
+test_entropy_gather(const char *root)
+{
+   begin("first-run seed from touch input");
+
+   murmur_gather g;
+   unsigned char seed[MURMUR_ENTROPY_SEED_SIZE];
+
+   /* A resting finger, or jitter under 4px, is not a stream of samples. */
+   murmur_gather_init(&g, "dev", 3);
+   for (int i = 0; i < 5000; i++) {
+      murmur_gather_add(&g, 100 + (i & 1), 100 + ((i >> 1) & 1), (uint32_t) i);
+   }
+   CHECK(g.accepted <= 1);
+   CHECK(!murmur_gather_done(&g));
+   CHECK(!murmur_gather_finish(&g, seed));
+   {
+      int zero = 1;
+      for (int i = 0; i < MURMUR_ENTROPY_SEED_SIZE; i++) if (seed[i]) zero = 0;
+      CHECK(zero);   /* refusal leaves nothing behind */
+   }
+
+   /* Plenty of movement in one small area: enough samples, too few places. */
+   murmur_gather_init(&g, NULL, 0);
+   for (int i = 0; i < 2000; i++) {
+      murmur_gather_add(&g, 100 + (i % 2) * 20, 100 + (i % 3) * 10, (uint32_t) i);
+   }
+   CHECK(g.accepted == MURMUR_GATHER_SAMPLES);
+   CHECK(g.cells < MURMUR_GATHER_CELLS);
+   CHECK(!murmur_gather_done(&g));
+   CHECK(murmur_gather_percent(&g) < 100);
+
+   /* Off-panel coordinates are refused. */
+   CHECK(!murmur_gather_add(&g, -1, 5, 0));
+   CHECK(!murmur_gather_add(&g, 5, MURMUR_GATHER_PANEL_H, 0));
+
+   /* A real scribble completes, and different strokes give different seeds. */
+   unsigned char a[MURMUR_ENTROPY_SEED_SIZE], b[MURMUR_ENTROPY_SEED_SIZE];
+   murmur_gather_init(&g, "dev", 3);
+   feed_scribble(&g, 3000, 37, 23, 1000);
+   CHECK(murmur_gather_done(&g));
+   CHECK(murmur_gather_percent(&g) == 100);
+   CHECK(murmur_gather_finish(&g, a));
+   murmur_gather_init(&g, "dev", 3);
+   feed_scribble(&g, 3000, 41, 29, 1000);
+   CHECK(murmur_gather_finish(&g, b));
+   CHECK(memcmp(a, b, sizeof a) != 0);
+   /* Same input, same device bytes: same seed (it is a hash, not a coin). */
+   murmur_gather_init(&g, "dev", 3);
+   feed_scribble(&g, 3000, 37, 23, 1000);
+   unsigned char c[MURMUR_ENTROPY_SEED_SIZE];
+   CHECK(murmur_gather_finish(&g, c));
+   CHECK(memcmp(a, c, sizeof a) == 0);
+   /* Different device bytes, same strokes: different seed. */
+   murmur_gather_init(&g, "other", 5);
+   feed_scribble(&g, 3000, 37, 23, 1000);
+   CHECK(murmur_gather_finish(&g, c));
+   CHECK(memcmp(a, c, sizeof a) != 0);
+   /* The two halves are not the same bytes. */
+   CHECK(memcmp(a, a + 32, 32) != 0);
+
+   /* The screen: collects from touch, saves, then asks for a restart. */
+   char path[300];
+   snprintf(path, sizeof path, "%s/gathered.bin", root);
+   remove(path);
+   murmur_entropy_view v;
+   murmur_entropy_view_init(&v, path, "dev", 3);
+   murmur_input in;
+   memset(&in, 0, sizeof in);
+   CHECK(!murmur_entropy_seed_exists(path));
+   for (int i = 0; i < 3000 && v.state == MURMUR_ENTROPY_VIEW_COLLECTING; i++) {
+      in.touch_down = true;
+      in.touch_x = (i * 37) % MURMUR_GATHER_PANEL_W;
+      in.touch_y = (i * 23) % MURMUR_GATHER_PANEL_H;
+      CHECK(murmur_entropy_view_update(&v, &in, 5000u + (uint32_t) i * 7919u) == MURMUR_ENTROPY_VIEW_STAY);
+   }
+   CHECK(v.state == MURMUR_ENTROPY_VIEW_SAVED);
+   CHECK(murmur_entropy_seed_exists(path));
+   unsigned char loaded[MURMUR_ENTROPY_SEED_SIZE];
+   CHECK(murmur_entropy_seed_load(path, loaded));
+   in.touch_down = false;
+   in.pressed[MURMUR_BTN_CONFIRM] = true;
+   CHECK(murmur_entropy_view_update(&v, &in, 0) == MURMUR_ENTROPY_VIEW_QUIT);
+   remove(path);
+
+   /* An unwritable path fails visibly and can be retried. */
+   murmur_entropy_view_init(&v, "/nonexistent-dir/x/entropy.bin", NULL, 0);
+   memset(&in, 0, sizeof in);
+   for (int i = 0; i < 3000 && v.state == MURMUR_ENTROPY_VIEW_COLLECTING; i++) {
+      in.touch_down = true;
+      in.touch_x = (i * 37) % MURMUR_GATHER_PANEL_W;
+      in.touch_y = (i * 23) % MURMUR_GATHER_PANEL_H;
+      murmur_entropy_view_update(&v, &in, (uint32_t) i);
+   }
+   CHECK(v.state == MURMUR_ENTROPY_VIEW_FAILED);
+   memset(&in, 0, sizeof in);
+   in.pressed[MURMUR_BTN_BACK] = true;
+   CHECK(murmur_entropy_view_update(&v, &in, 0) == MURMUR_ENTROPY_VIEW_SKIP);
+}
+
+static void
+test_selection_survives_a_shrinking_list(void)
+{
+   begin("selection survives a list shrinking under it");
+
+   /*
+    * Regression. Replying re-roots the thread on the parent, which is usually
+    * far shorter than what was on screen. The cursor stayed where it was, and
+    * the scroll maths only ever raises `scroll` to meet `selected` — so it
+    * could not recover. The draw loop started past the end, the screen went
+    * blank, and it took one press of UP per row to escape. The user's own
+    * reply was invisible, which is the one thing that path exists to show.
+    */
+   int selected = 25;
+   int scroll = 25;
+
+   murmur_list_clamp(&selected, &scroll, 4);
+   CHECK(selected == 3);
+   CHECK(scroll == 0);
+
+   /* An in-range cursor is left alone — this must not fight normal scrolling. */
+   selected = 7;
+   scroll = 5;
+   murmur_list_clamp(&selected, &scroll, 20);
+   CHECK(selected == 7);
+   CHECK(scroll == 5);
+
+   /* `scroll` is never allowed past `selected`, which would draw the cursor
+    * off the top of the viewport. */
+   selected = 2;
+   scroll = 9;
+   murmur_list_clamp(&selected, &scroll, 20);
+   CHECK(selected == 2);
+   CHECK(scroll == 2);
+
+   /* An empty list reports -1 rather than 0, so a caller that forgot its own
+    * emptiness check indexes out of range loudly rather than reading row 0. */
+   selected = 7;
+   scroll = 3;
+   murmur_list_clamp(&selected, &scroll, 0);
+   CHECK(selected == -1);
+   CHECK(scroll == 0);
+
+   /* Negative input is brought back rather than propagated. */
+   selected = -5;
+   scroll = -5;
+   murmur_list_clamp(&selected, &scroll, 10);
+   CHECK(selected == 0);
+   CHECK(scroll == 0);
+
+   /* NULL is ignored rather than crashing. */
+   murmur_list_clamp(NULL, &scroll, 10);
+   murmur_list_clamp(&selected, NULL, 10);
+}
+
+static void
+test_session_request_handshake(void)
+{
+   begin("async request handshake");
+
+   murmur_session_init();
+
+   /* If this ever fails on a host the fallback path is being tested instead of
+    * the threaded one, and the rest of this test means much less. */
+   CHECK(murmur_session_threaded());
+
+   CHECK(murmur_session_state() == MURMUR_AUTH_SIGNED_OUT);
+   CHECK(!murmur_session_busy());
+
+   murmur_job_result result;
+   CHECK(!murmur_session_poll(&result));
+
+   /* A request with nothing to send is refused before it reaches the worker. */
+   CHECK(!murmur_session_begin_login("bsky.social", "", "app-pass"));
+   CHECK(!murmur_session_begin_login("bsky.social", "someone.test", ""));
+
+   /* A second request while one is in flight must be refused rather than
+    * queued behind it or, worse, racing it onto the same wf_session. The first
+    * login goes to a listener that never answers, so it is still in flight when
+    * the second is made. */
+   int port = 0;
+   int listener = hold_listener(&port);
+   CHECK(listener >= 0);
+   char held[64];
+   snprintf(held, sizeof held, "http://127.0.0.1:%d", port);
+   CHECK(murmur_session_begin_login(held, "someone.test", "app-pass"));
+   CHECK(murmur_session_busy());
+   CHECK(!murmur_session_begin_login(held, "other.test", "pass"));
+   /* Closing the listener resets the held connection, so the job fails fast. */
+   if (listener >= 0) {
+      close(listener);
+   }
+
+   bool completed = false;
+   for (int i = 0; i < 500 && !completed; i++) {
+      completed = murmur_session_poll(&result);
+      if (!completed) {
+         SDL_Delay(10);
+      }
+   }
+
+   CHECK(completed);
+   if (completed) {
+      CHECK(result.kind == MURMUR_JOB_LOGIN);
+      /* No Wolfram in a host build, so this is the expected outcome; what is
+       * being checked is that a reason came back at all. */
+      CHECK(!result.ok);
+      CHECK(result.message[0] != '\0');
+   }
+
+   /* The result is delivered once and only once. */
+   CHECK(!murmur_session_poll(&result));
+
+   /* A failed sign-in must leave the user signed out, not in limbo. */
+   CHECK(murmur_session_state() == MURMUR_AUTH_SIGNED_OUT);
+   CHECK(!murmur_session_busy());
+
+   murmur_session_shutdown();
+}
+
+static void
+test_signin_validation(void)
+{
+   begin("sign-in refuses to submit an incomplete form");
+
+   murmur_session_init();
+
+   murmur_signin form;
+   murmur_signin_init(&form);
+
+   /* Focus starts on the identifier rather than the prefilled server field. */
+   CHECK(form.focus == 1);
+   CHECK(form.editing == -1);
+
+   /* Submitting with nothing filled in must not fire a request; it should say
+    * what is missing and move the focus there. */
+   form.focus = MURMUR_SIGNIN_ROWS - 1;
+   murmur_input confirm = tap(MURMUR_BTN_CONFIRM);
+   CHECK(murmur_signin_update(&form, &confirm) == MURMUR_SIGNIN_STAY);
+   CHECK(form.status[0] != '\0');
+   CHECK(form.status_is_error);
+   CHECK(form.focus == 1);
+
+   /* Identifier but no password: this now selects browser OAuth. */
+   snprintf(form.identifier, sizeof(form.identifier), "someone.bsky.social");
+   form.focus = MURMUR_SIGNIN_ROWS - 1;
+   CHECK(murmur_signin_update(&form, &confirm) == MURMUR_SIGNIN_SUBMIT);
+
+   /* Supplying an app password still selects the legacy direct-login path. */
+   snprintf(form.password, sizeof(form.password), "abcd-efgh-ijkl-mnop");
+   form.focus = MURMUR_SIGNIN_ROWS - 1;
+   CHECK(murmur_signin_update(&form, &confirm) == MURMUR_SIGNIN_SUBMIT);
+
+   /* Signing out of the screen wipes the password rather than leaving it in
+    * the app's allocation. */
+   murmur_signin_clear_password(&form);
+   CHECK(form.password[0] == '\0');
+
+   murmur_session_shutdown();
+}
+
+static void
+test_listnav(void)
+{
+   begin("list navigation shared by the scrolling screens");
+
+   static murmur_listnav nav;
+   murmur_listnav_init(&nav);
+   CHECK(nav.selected == 0 && nav.scroll == 0 && nav.last_visible == -1);
+   CHECK(!nav.hit_valid && nav.hit_count == 0);
+
+   /* The D-pad moves one row and stops at both ends. */
+   murmur_input in = tap(MURMUR_BTN_DOWN);
+   CHECK(murmur_listnav_move(&nav, &in, 3) == -1);
+   CHECK(nav.selected == 1);
+   murmur_listnav_move(&nav, &in, 3);
+   murmur_listnav_move(&nav, &in, 3);
+   CHECK(nav.selected == 2);
+   in = tap(MURMUR_BTN_UP);
+   murmur_listnav_move(&nav, &in, 3);
+   CHECK(nav.selected == 1);
+
+   /* A shrunken list pulls the selection back in; an empty one is left alone. */
+   nav.selected = 9;
+   murmur_listnav_move(&nav, &in, 2);
+   CHECK(nav.selected <= 1);
+   nav.selected = 5;
+   CHECK(murmur_listnav_move(&nav, &in, 0) == -1);
+   CHECK(nav.selected == 5);
+   CHECK(murmur_listnav_move(NULL, &in, 3) == -1);
+
+   /* A frame's rows are recorded, and a tap on one selects it and reports it. */
+   murmur_listnav_init(&nav);
+   const SDL_Rect a = { 0, 0, 100, 40 };
+   const SDL_Rect b = { 0, 50, 100, 40 };
+   murmur_listnav_draw_begin(&nav, true);
+   murmur_listnav_draw_add(&nav, true, &a, 4);
+   murmur_listnav_draw_add(&nav, true, &b, 5);
+   murmur_listnav_draw_end(&nav, true, 5);
+   CHECK(nav.hit_valid && nav.hit_count == 2 && nav.last_visible == 5);
+   touch_release_at(&in, 10, 60);
+   CHECK(murmur_listnav_move(&nav, &in, 10) == 5);
+   CHECK(nav.selected == 5);
+
+   /* The TV frame never touches the hit rectangles. */
+   murmur_listnav_draw_begin(&nav, false);
+   murmur_listnav_draw_add(&nav, false, &a, 0);
+   CHECK(nav.hit_count == 2);
+
+   /* Following: back is exact, forward uses what the last frame fitted. */
+   nav.selected = 8;
+   nav.scroll = 4;
+   nav.last_visible = 6;
+   murmur_listnav_follow(&nav);
+   CHECK(nav.scroll == 6);
+   nav.selected = 2;
+   murmur_listnav_follow(&nav);
+   CHECK(nav.scroll == 2);
+   nav.selected = 20;
+   nav.last_visible = -1;
+   nav.scroll = 3;
+   murmur_listnav_follow(&nav);
+   CHECK(nav.scroll == 3);   /* nothing fitted yet, so nothing to scroll by */
+
+   /* An empty list publishes "nothing visible", and rewind goes to the top. */
+   murmur_listnav_draw_empty(&nav, true);
+   CHECK(nav.last_visible == -1);
+   nav.selected = 7;
+   nav.scroll = 3;
+   murmur_listnav_rewind(&nav);
+   CHECK(nav.selected == 0 && nav.scroll == 0 && nav.last_visible == -1);
+}
+
+/* --- Colibri --- */
+
+#define CH_LEGACY "at://did:plc:owner/space/social.colibri.beta.community/abc"
+#define CH_CANON  "at:space/did:plc:owner/social.colibri.beta.community/abc"
+
+static void
+test_colibri_spaces(void)
+{
+   begin("Colibri: listCommunities");
+   murmur_space_list list;
+   const char *json =
+      "{\"communities\":["
+      "{\"did\":\"did:plc:a\",\"name\":\"Alpha\",\"handle\":\"alpha.test\"},"
+      "{\"name\":\"no did\"},"
+      "{\"did\":\"did:plc:b\",\"name\":\"Beta\",\"managingApp\":\"colibri\"}],"
+      "\"unavailable\":[{\"did\":\"did:plc:c\",\"name\":\"Gamma\"}]}";
+   CHECK(murmur_colibri_parse_spaces(json, strlen(json), &list));
+   CHECK(list.count == 3);
+   CHECK_STR(list.items[0].name, "Alpha");
+   CHECK_STR(list.items[0].handle, "alpha.test");
+   CHECK_STR(list.items[1].did, "did:plc:b");
+   CHECK(!list.items[1].unavailable);
+   CHECK(list.items[2].unavailable);
+
+   const char *empty = "{\"communities\":[]}";
+   CHECK(murmur_colibri_parse_spaces(empty, strlen(empty), &list));
+   CHECK(list.count == 0);
+   CHECK(!murmur_colibri_parse_spaces("[1,2]", 5, &list));
+   CHECK(!murmur_colibri_parse_spaces("not json", 8, &list));
+}
+
+static void
+test_colibri_channels(void)
+{
+   begin("Colibri: listChannels");
+   murmur_channel_list list;
+   const char *json =
+      "{\"channels\":["
+      "{\"space\":\"" CH_LEGACY "\",\"name\":\"general\",\"type\":\"social.colibri.beta.channel.text\","
+      "\"description\":\"Say hello\"},"
+      "{\"space\":\"" CH_CANON "2\",\"name\":\"lounge\",\"type\":\"social.colibri.beta.channel.voice\"},"
+      "{\"name\":\"no space\"}]}";
+   CHECK(murmur_colibri_parse_channels(json, strlen(json), "did:plc:owner", &list));
+   CHECK(list.count == 2);
+   CHECK_STR(list.community, "did:plc:owner");
+   /* The legacy form is canonicalised so Wolfram's space parser accepts it. */
+   CHECK_STR(list.items[0].space, CH_CANON);
+   CHECK_STR(list.items[0].topic, "Say hello");
+   CHECK(list.items[0].text);
+   CHECK(!list.items[1].text);
+}
+
+static void
+test_colibri_messages(void)
+{
+   begin("Colibri: listMessages");
+   murmur_message_list list;
+   /* Served newest first. */
+   const char *json =
+      "{\"messages\":["
+      "{\"uri\":\"u2\",\"rkey\":\"r2\",\"createdAt\":\"2026-12-03T10:00:00.000Z\",\"text\":\"second\","
+      "\"author\":{\"did\":\"did:plc:x\",\"handle\":\"x.test\",\"displayName\":\"Ex\"},"
+      "\"updatedAt\":\"2026-12-03T10:01:00.000Z\",\"attachments\":[{}]},"
+      "{\"uri\":\"u0\",\"createdAt\":\"2026-12-03T09:00:00.000Z\",\"text\":\"no author\"},"
+      "{\"uri\":\"u1\",\"createdAt\":\"2026-12-03T09:00:00.000Z\",\"text\":\"first\","
+      "\"author\":{\"did\":\"did:plc:y\"}}]}";
+   CHECK(murmur_colibri_parse_messages(json, strlen(json), CH_LEGACY, 1796292000, &list));
+   CHECK(list.count == 2);
+   CHECK_STR(list.channel, CH_CANON);
+   /* Held oldest first, so the newest sits at the bottom of the screen. */
+   CHECK_STR(list.items[0].text, "first");
+   CHECK_STR(list.items[1].text, "second");
+   CHECK_STR(list.items[1].author_name, "Ex");
+   CHECK_STR(list.items[1].author_handle, "x.test");
+   CHECK(list.items[1].edited);
+   CHECK(list.items[1].has_extra);
+   CHECK(!list.items[0].has_extra);
+   CHECK(list.items[0].age[0] != '\0');
+   CHECK(murmur_message_list_same_channel(&list, CH_CANON));
+   CHECK(!murmur_message_list_same_channel(&list, CH_CANON "x"));
+}
+
+static void
+test_colibri_routing(void)
+{
+   begin("Colibri: write routing");
+   const char *s = "{\"mode\":\"polyfill\"}";
+   CHECK(murmur_colibri_parse_host_mode(s, strlen(s)) == MURMUR_HOST_POLYFILL);
+   s = "{\"mode\":\"native\"}";
+   CHECK(murmur_colibri_parse_host_mode(s, strlen(s)) == MURMUR_HOST_NATIVE);
+   s = "{\"mode\":\"migrating\"}";
+   CHECK(murmur_colibri_parse_host_mode(s, strlen(s)) == MURMUR_HOST_MIGRATING);
+   s = "{\"mode\":\"something-new\"}";
+   CHECK(murmur_colibri_parse_host_mode(s, strlen(s)) == MURMUR_HOST_UNKNOWN);
+
+   /* As Colibri's own client: only polyfill and migrating go to the AppView. */
+   CHECK(!murmur_colibri_send_via_pds(MURMUR_HOST_POLYFILL));
+   CHECK(!murmur_colibri_send_via_pds(MURMUR_HOST_MIGRATING));
+   CHECK(murmur_colibri_send_via_pds(MURMUR_HOST_NATIVE));
+   CHECK(murmur_colibri_send_via_pds(MURMUR_HOST_UNKNOWN));
+
+   CHECK(murmur_colibri_host_mismatch("RepoNotHosted", 400));
+   CHECK(murmur_colibri_host_mismatch("MethodNotImplemented", 400));
+   CHECK(murmur_colibri_host_mismatch("SpacesUnsupported", 400));
+   CHECK(murmur_colibri_host_mismatch(NULL, 501));
+   CHECK(!murmur_colibri_host_mismatch("InvalidRequest", 400));
+   CHECK(!murmur_colibri_host_mismatch(NULL, 500));
+}
+
+static void
+test_colibri_canonical_space(void)
+{
+   begin("Colibri: space reference canonicalisation");
+   char out[MURMUR_SPACE_REF_MAX];
+   CHECK(murmur_colibri_canonical_space(CH_LEGACY, out, sizeof out));
+   CHECK_STR(out, CH_CANON);
+   CHECK(murmur_colibri_canonical_space(CH_CANON, out, sizeof out));
+   CHECK_STR(out, CH_CANON);
+   /* Not a space reference: left alone rather than guessed at. */
+   CHECK(murmur_colibri_canonical_space("at://did:plc:a/app.bsky.feed.post/x", out, sizeof out));
+   CHECK_STR(out, "at://did:plc:a/app.bsky.feed.post/x");
+   CHECK(murmur_colibri_canonical_space("at://did:plc:a/space//x", out, sizeof out));
+   CHECK_STR(out, "at://did:plc:a/space//x");
+   char tiny[8];
+   CHECK(!murmur_colibri_canonical_space(CH_CANON, tiny, sizeof tiny));
+}
+
+static void
+test_colibri_send_body(void)
+{
+   begin("Colibri: message bodies");
+   CHECK(murmur_colibri_text_valid("hi"));
+   CHECK(!murmur_colibri_text_valid(""));
+   CHECK(!murmur_colibri_text_valid(" \n\t"));
+   CHECK(!murmur_colibri_text_valid(NULL));
+   char big[MURMUR_MESSAGE_TEXT_MAX + 1];
+   memset(big, 'a', sizeof big - 1);
+   big[sizeof big - 1] = '\0';
+   CHECK(!murmur_colibri_text_valid(big));
+   big[MURMUR_MESSAGE_TEXT_MAX - 1] = '\0';
+   CHECK(murmur_colibri_text_valid(big));
+
+   const char *when = "2026-12-03T10:00:00.000Z";
+   char *body = murmur_colibri_send_body(true, CH_CANON, "did:plc:me", "3kabc", "hello", when);
+   CHECK(body != NULL);
+   cJSON *root = body ? cJSON_Parse(body) : NULL;
+   CHECK(root != NULL);
+   if (root) {
+      CHECK_STR(cJSON_GetObjectItem(root, "space")->valuestring, CH_CANON);
+      CHECK_STR(cJSON_GetObjectItem(root, "repo")->valuestring, "did:plc:me");
+      CHECK_STR(cJSON_GetObjectItem(root, "rkey")->valuestring, "3kabc");
+      CHECK_STR(cJSON_GetObjectItem(root, "collection")->valuestring, "social.colibri.beta.message");
+      const cJSON *rec = cJSON_GetObjectItem(root, "record");
+      CHECK_STR(cJSON_GetObjectItem(rec, "$type")->valuestring, "social.colibri.beta.message");
+      CHECK_STR(cJSON_GetObjectItem(rec, "text")->valuestring, "hello");
+      CHECK_STR(cJSON_GetObjectItem(rec, "createdAt")->valuestring, when);
+      cJSON_Delete(root);
+   }
+   free(body);
+
+   body = murmur_colibri_send_body(false, CH_CANON, NULL, "3kabc", "hello", when);
+   root = body ? cJSON_Parse(body) : NULL;
+   CHECK(root != NULL);
+   if (root) {
+      CHECK(cJSON_GetObjectItem(root, "repo") == NULL);
+      const cJSON *w = cJSON_GetArrayItem(cJSON_GetObjectItem(root, "writes"), 0);
+      CHECK_STR(cJSON_GetObjectItem(w, "$type")->valuestring,
+                "social.colibri.beta.polyfill.applyWrites#create");
+      CHECK_STR(cJSON_GetObjectItem(w, "rkey")->valuestring, "3kabc");
+      CHECK_STR(cJSON_GetObjectItem(cJSON_GetObjectItem(w, "value"), "text")->valuestring, "hello");
+      cJSON_Delete(root);
+   }
+   free(body);
+
+   /* A PDS write names its repo; refusing beats a body the server rejects. */
+   CHECK(murmur_colibri_send_body(true, CH_CANON, "", "3kabc", "hello", when) == NULL);
+   CHECK(murmur_colibri_send_body(false, CH_CANON, NULL, "", "hello", when) == NULL);
+   CHECK(murmur_colibri_send_body(false, CH_CANON, NULL, "3kabc", "  ", when) == NULL);
+}
+
+static void
+test_colibri_cache(void)
+{
+   begin("Colibri: SD card cache");
+   murmur_colibri_cache_clear();
+
+   murmur_space_list spaces, spaces_in;
+   murmur_space_list_reset(&spaces);
+   spaces.count = 1;
+   snprintf(spaces.items[0].did, sizeof spaces.items[0].did, "did:plc:a");
+   snprintf(spaces.items[0].name, sizeof spaces.items[0].name, "Alpha");
+   CHECK(murmur_colibri_cache_save_spaces("did:plc:me", &spaces));
+   CHECK(murmur_colibri_cache_load_spaces("did:plc:me", &spaces_in));
+   CHECK(spaces_in.count == 1);
+   CHECK_STR(spaces_in.items[0].name, "Alpha");
+   /* Another account's cache is a miss, never someone else's Spaces. */
+   CHECK(!murmur_colibri_cache_load_spaces("did:plc:other", &spaces_in));
+
+   murmur_channel_list ch, ch_in;
+   murmur_channel_list_reset(&ch);
+   snprintf(ch.community, sizeof ch.community, "did:plc:a");
+   ch.count = 1;
+   snprintf(ch.items[0].space, sizeof ch.items[0].space, CH_CANON);
+   snprintf(ch.items[0].name, sizeof ch.items[0].name, "general");
+   ch.items[0].text = true;
+   CHECK(murmur_colibri_cache_save_channels("did:plc:me", &ch));
+   CHECK(murmur_colibri_cache_load_channels("did:plc:me", "did:plc:a", &ch_in));
+   CHECK(ch_in.count == 1 && ch_in.items[0].text);
+   CHECK_STR(ch_in.items[0].space, CH_CANON);
+   CHECK(!murmur_colibri_cache_load_channels("did:plc:me", "did:plc:b", &ch_in));
+
+   murmur_message_list msgs, msgs_in;
+   const char *json =
+      "{\"messages\":[{\"uri\":\"u1\",\"createdAt\":\"2026-12-03T09:00:00.000Z\",\"text\":\"hi\","
+      "\"author\":{\"did\":\"did:plc:y\",\"handle\":\"y.test\"}}]}";
+   CHECK(murmur_colibri_parse_messages(json, strlen(json), CH_CANON, 1796292000, &msgs));
+   CHECK(murmur_colibri_cache_save_messages("did:plc:me", &msgs));
+   CHECK(murmur_colibri_cache_load_messages("did:plc:me", CH_CANON, 1796295600, &msgs_in));
+   CHECK(msgs_in.count == 1);
+   CHECK_STR(msgs_in.items[0].text, "hi");
+   CHECK_STR(msgs_in.items[0].author_handle, "y.test");
+   CHECK(msgs_in.items[0].age[0] != '\0');
+
+   /* Sign-out clears it. */
+   murmur_colibri_cache_clear();
+   CHECK(!murmur_colibri_cache_load_spaces("did:plc:me", &spaces_in));
+   CHECK(!murmur_colibri_cache_load_messages("did:plc:me", CH_CANON, 0, &msgs_in));
+   CHECK(murmur_colibri_cache_hash("a") != murmur_colibri_cache_hash("b"));
+}
+
+int
+main(int argc, char **argv)
+{
+   const char *root = (argc > 1) ? argv[1] : "build-test-scratch";
+
+   if (getenv("MURMUR_TEST_VERBOSE")) {
+      murmur_test_log_verbose(1);
+   }
+   murmur_test_set_root(root);
+
+   /* Start from a clean slate so a previous run cannot mask a failure. */
+   char path[512];
+   snprintf(path, sizeof(path), "%s/session.dat", root);
+   remove(path);
+   snprintf(path, sizeof(path), "%s/device.key", root);
+   remove(path);
+
+   printf("murmur host tests\n");
+
+   test_normalise_service();
+   test_rng();
+   test_session_store_roundtrip(root);
+   test_session_store_clear(root);
+   test_session_store_rejects_damage(root);
+   test_session_store_needs_entropy();
+   test_keyboard_typing();
+   test_keyboard_multiline();
+   test_keyboard_bounds();
+   test_keyboard_multibyte();
+   test_keyboard_display();
+   test_entropy_gather(root);
+   test_listnav();
+   test_selection_survives_a_shrinking_list();
+   test_session_request_handshake();
+   test_signin_validation();
+   test_colibri_spaces();
+   test_colibri_channels();
+   test_colibri_messages();
+   test_colibri_routing();
+   test_colibri_canonical_space();
+   test_colibri_send_body();
+   test_colibri_cache();
+
+   printf("\n%d checks, %d failures\n", s_checks, s_failures);
+   return s_failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+}
