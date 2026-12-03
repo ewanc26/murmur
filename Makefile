@@ -122,12 +122,13 @@ LDFLAGS	=	$(RPXSPECS) -g $(MACHDEP) -Wl,-Map,$(notdir $*.map)
 # any extra libraries we wish to link with the project
 # Order matters: dependers first, dependees last
 #---------------------------------------------------------------------------------
-# Murmur draws no images, so unlike Cobalt it does not link SDL2_image or its
-# decoders. libpng stays: devkitPro's freetype is built against it.
-LIBS	:=	-lSDL2_ttf -lSDL2 \
+# SDL2_image decodes Colibri's media (ui/imagecache.c). devkitPro builds it
+# static (there is no dynamic loader here), so libjpeg, libwebp and libpng
+# have to appear explicitly and after it, as in Cobalt.
+LIBS	:=	-lSDL2_ttf -lSDL2_image -lSDL2 \
 			$(WOLFRAM_LIBS) \
 			-lcurl -lmbedtls -lmbedx509 -lmbedcrypto \
-			-lharfbuzz -lfreetype -lpng16 -lbz2 \
+			-lharfbuzz -lfreetype -ljpeg -lwebp -lpng16 -lbz2 \
 			-lbrotlidec -lbrotlicommon -lz \
 			-lwut -lm
 
