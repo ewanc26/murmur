@@ -84,27 +84,39 @@ murmur_entropy_view_draw(murmur_entropy_view *v, murmur_render *r, murmur_surfac
       return;
    }
 
-   if (surface == MURMUR_SURFACE_TV) {
-      murmur_draw_text_wrapped(r, MURMUR_FONT_BODY,
-                               "First run. Pick up the GamePad and scribble on its screen. The seed "
-                               "it makes stays on this console and is never shared with another.",
-                               x, y,
-                               w, 3, MURMUR_COLOUR_TEXT);
-   } else {
-      murmur_draw_text_wrapped(r, MURMUR_FONT_BODY,
-                               "First run: Murmur has no random seed of its own on this SD card, "
-                               "and without one it will not go online. The seed stays on this "
-                               "console and is never shared with another. Scribble across this "
-                               "screen, all over it, until the bar fills.",
-                               x, y, w, 6, MURMUR_COLOUR_TEXT);
+   const char *text =
+      surface == MURMUR_SURFACE_TV
+         ? "First run. Pick up the GamePad and scribble on its screen. The seed it makes stays "
+           "on this console and is never shared with another."
+         : "First run: Murmur has no random seed of its own on this SD card, and without one it "
+           "will not go online. The seed stays on this console and is never shared with "
+           "another. Scribble across this screen, all over it, until the bar fills.";
+   int lines = murmur_text_wrapped_lines(r, MURMUR_FONT_BODY, text, w);
+   if (lines < 1 || lines > 6) {
+      lines = lines < 1 ? 1 : 6;
    }
-   y += lh * 6;
+   murmur_draw_text_wrapped(r, MURMUR_FONT_BODY, text, x, y, w, lines, MURMUR_COLOUR_TEXT);
+   y += lh * lines + m->gap;
+
+   /* The bar: a tinted track, so it is visible before anything is gathered,
+    * an accent fill, and the figure beside it. */
    const int pct = murmur_gather_percent(&v->gather);
-   SDL_Rect bar = {x, y, w, 18};
-   murmur_draw_tile(r, &bar, 0.0f);
-   SDL_Rect fill = {x, y, w * pct / 100, 18};
-   if (fill.w > 0) {
-      murmur_draw_tile(r, &fill, 1.0f);
+   char figure[16];
+   snprintf(figure, sizeof figure, "%d%%", pct);
+   int fw = 0;
+   murmur_text_size(r, MURMUR_FONT_BODY, "100%", &fw, NULL);
+   const int bar_h = 18;
+   const int bar_w = w - fw - m->pad_tile;
+   SDL_Color track = MURMUR_COLOUR_TEXT_DIM;
+   track.a = 0x40;
+   const SDL_Rect bar = { x, y, bar_w, bar_h };
+   murmur_fill_rounded_rect(r, &bar, bar_h / 2, track);
+   const SDL_Rect fill = { x, y, bar_w * pct / 100, bar_h };
+   if (fill.w >= bar_h) {
+      murmur_fill_rounded_rect(r, &fill, bar_h / 2, MURMUR_COLOUR_ACCENT);
    }
+   const int body_h = murmur_font_line_height(r, MURMUR_FONT_BODY);
+   murmur_draw_text(r, MURMUR_FONT_BODY, figure, x + bar_w + m->pad_tile,
+                    y + (bar_h - body_h) / 2, MURMUR_COLOUR_TEXT);
    murmur_draw_hints(r, "Draw on the GamePad  B: skip (no network)");
 }
