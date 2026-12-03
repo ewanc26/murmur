@@ -2,6 +2,8 @@
 
 This is what each screen does and which buttons do it, written from the code (`src/app/*.c`), not from a console. Murmur has not been run on a Wii U yet, so if a button here does something else on yours, [open an issue](https://github.com/ewanc26/murmur/issues).
 
+The pictures are mockups. They are drawn on a PC by Murmur's own drawing code from invented Spaces, channels and people (`make -C tests mockup`, then `python3 tools/make-mockups.py`). They show what the code draws; they are not captures from a console, and nothing in them came from Colibri.
+
 With both screens on, they divide the work. The TV shows the channel in full, and the GamePad is the remote: the same lists, a line each, with the keyboard on the pad. While you are typing, the TV shows the message you are writing. Off-TV Play gives the GamePad the whole interface on its own.
 
 ## Buttons
@@ -21,24 +23,34 @@ The footer names the buttons that work on the current screen. A prompt that name
 
 ## First run
 
+![First run, on the GamePad](mockups/first-run-drc.png)
+
 The first time Murmur starts without a seed file it asks you to scribble on the GamePad until a bar fills. That makes the random seed Murmur needs to go online. The seed stays on this console and is never shared with another. When the bar is full Murmur saves it and asks you to quit and start it again. B skips this, and Murmur then stays offline.
 
 ## Home
 
-Spaces, Sign in (or Sign out), TV display, Diagnostics and Quit. Spaces needs you signed in.
+![Home on the TV](mockups/home-tv.png)
+
+Spaces is the large tile on the left, with the account you are signed in as. Beside it are Sign in (or Sign out), TV display, Diagnostics and Quit. The D-pad moves to the tile that is actually in that direction. Spaces needs you signed in.
 
 TV display switches between TV plus GamePad and Off-TV Play, where the TV goes idle and everything happens on the GamePad. Sign out asks first, then forgets the session and everything Murmur cached from Colibri.
 
 ## Signing in
 
+![Signing in, on the GamePad](mockups/sign-in-drc.png)
+
 There are two ways:
 
 - **App password.** Fill in the server (`https://bsky.social` unless your account lives elsewhere), your handle and an app password, then choose Sign in. Not your account password.
-- **OAuth, through a node.** Put the URL of a Wolfram OAuth node in the server field, your handle in the next, and leave the app password empty. Murmur shows a link and a code; open the link on a phone or computer, sign in there, and Murmur carries on by itself. Colibri may not accept a node session yet; the README says why.
+- **OAuth, through a node.** Put the URL of a Wolfram OAuth node in the server field, your handle in the next, and leave the app password empty. Murmur shows a link and a code; open the link on a phone or computer, sign in there, and Murmur carries on by itself. While it waits, the screen shows only the link and the code, large enough to read from across the room. Colibri may not accept a node session yet; the README says why.
+
+![Waiting for a pairing](mockups/pairing-tv.png)
 
 Once you are in, Murmur opens your Spaces.
 
 ## Spaces
+
+![Spaces on the TV](mockups/spaces-tv.png)
 
 The Colibri Spaces you belong to. A opens one; + refreshes. A Space Colibri says is unavailable is shown dimmed and does not open.
 
@@ -46,16 +58,30 @@ Whatever Murmur saw last time is shown straight away while it asks Colibri again
 
 ## Channels
 
+![Channels, on the GamePad](mockups/channels-drc.png)
+
 The Space's channels, each with its topic. A opens a text channel; + refreshes. Voice channels are listed, dimmed, and do not open: Murmur has no voice.
 
 ## A channel
 
+![A channel on the TV](mockups/channel-tv.png)
+
 The channel's recent messages, newest at the bottom. Each one shows who wrote it, their handle and how long ago. Your own messages are drawn slightly lighter, so you can find them. A message that carries an attachment, a forward or a link preview says so instead of showing it.
 
 - **Up/Down**, or dragging, moves back through the messages Murmur holds and forward again.
+![Writing a message: the keys on the GamePad](mockups/compose-drc.png)
+
 - **A** opens the keyboard on your message. Ret makes a new line. Cancel or OK closes the keyboard and keeps what you typed.
 - **Y** sends it. If the send fails, the message stays so you can try again.
 - **+** refreshes.
+
+When a request fails, the reason appears in a strip just above the button prompts, and the messages move up to make room for it rather than going underneath.
+
+![A send that failed](mockups/channel-error-tv.png)
+
+With both screens on, the GamePad shows each message as one line, as a remote for the TV. In Off-TV Play it shows them in full:
+
+![A channel in Off-TV Play](mockups/offtv-channel-drc.png)
 
 Only the most recent messages are held; Murmur does not page further back in 0.1.
 

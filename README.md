@@ -193,6 +193,10 @@ parsing, message bodies and write routing, space-reference canonicalisation,
 the SD card cache, the credential store, the keyboard, list navigation, the
 entropy gathering and the request handshake.
 
+`make -C tests mockup` draws every screen from invented data on a PC, and
+`python3 tools/make-mockups.py` writes the pictures the [guide](docs/guide.md)
+uses. They show what the drawing code does, not what a console does.
+
 None of that is a substitute for the console. Murmur is not finished until it
 runs on one.
 
