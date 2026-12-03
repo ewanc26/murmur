@@ -32,6 +32,13 @@ typedef enum {
 #define MURMUR_DRC_WIDTH   854
 #define MURMUR_DRC_HEIGHT  480
 
+/* A Space's badge colour, picked from its DID. White text on each is held to
+ * 4.5:1 by the palette contrast test. */
+#define MURMUR_BADGE_TINT_COUNT 6
+extern const SDL_Color MURMUR_BADGE_TINTS[MURMUR_BADGE_TINT_COUNT];
+/* The glyph on a badge drawn in a tint. */
+extern const SDL_Color MURMUR_COLOUR_BADGE_INK;
+
 /*
  * Percentages, not point sizes: the two surfaces have their own body size and
  * the setting means the same amount of change on both. NORMAL is the size the
