@@ -209,6 +209,10 @@ SDL_Rect murmur_typing_area(murmur_render *r);
 void murmur_draw_texture(murmur_render *r, SDL_Texture *texture,
                          const SDL_Rect *dst);
 
+/* As murmur_draw_texture, the part `src` of the texture only (a cover crop). */
+void murmur_draw_texture_part(murmur_render *r, SDL_Texture *texture, const SDL_Rect *src,
+                              const SDL_Rect *dst);
+
 /*
  * Create a texture on this context's renderer. Main thread only, for the same
  * reason. Returns NULL if `r` has no renderer.

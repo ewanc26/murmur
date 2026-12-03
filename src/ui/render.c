@@ -1617,6 +1617,16 @@ murmur_draw_texture(murmur_render *r, SDL_Texture *texture, const SDL_Rect *dst)
    SDL_RenderCopy(r->renderer, texture, NULL, dst);
 }
 
+void
+murmur_draw_texture_part(murmur_render *r, SDL_Texture *texture, const SDL_Rect *src,
+                         const SDL_Rect *dst)
+{
+   if (!r || !r->renderer || !texture || !dst || r->layout_only) {
+      return;
+   }
+   SDL_RenderCopy(r->renderer, texture, src, dst);
+}
+
 SDL_Texture *
 murmur_render_upload(murmur_render *r, SDL_Surface *surface)
 {
