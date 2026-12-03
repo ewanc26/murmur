@@ -13,6 +13,10 @@ the GitHub release notes, so keep the `## [x.y.z] - date` headings exact.
 
 - Messages one person sends a few minutes apart are shown as one run, with their name once, and a line marks where the day changes (Today, Yesterday, or the date), as in Colibri. ([#8](https://github.com/ewanc26/murmur/pull/8))
 
+### Fixed
+
+- A sign-in error now sits beside the Sign in button instead of running under the button prompts at the bottom of the screen. Found in Cemu. ([#17](https://github.com/ewanc26/murmur/pull/17))
+
 ### Changed
 
 - Murmur has a look of its own: a dusk sky with a flock of starlings across the top of every screen, darker cards, and a sunset amber that marks what is selected and the buttons to press. Your own messages in a channel have a pale bar down their left edge. ([#7](https://github.com/ewanc26/murmur/pull/7))

@@ -217,10 +217,16 @@ field_display(const murmur_signin *s, int index, char *scratch, size_t scratch_s
    return scratch;
 }
 
+/* The status, in the box beside the Sign in button, in as many caption lines
+ * as the box is tall. */
 static void
-draw_status(const murmur_signin *s, murmur_render *r, int y)
+draw_status(const murmur_signin *s, murmur_render *r, const SDL_Rect *box)
 {
-   const murmur_metrics *m = murmur_render_metrics(r);
+   const int line_h = murmur_font_line_height(r, MURMUR_FONT_CAPTION);
+   int lines = box->h / (line_h > 0 ? line_h : 1);
+   if (lines < 1) {
+      lines = 1;
+   }
 
    if (murmur_session_busy()) {
       const char *pair_url = murmur_session_pair_url();
@@ -230,12 +236,12 @@ draw_status(const murmur_signin *s, murmur_render *r, int y)
          snprintf(pairing, sizeof(pairing),
                   "Open this link on another device: %s\nPair code: %s",
                   pair_url, pair_code ? pair_code : "");
-         murmur_draw_text_wrapped(r, MURMUR_FONT_CAPTION, pairing,
-                                  m->pad_edge, y, m->width - 2 * m->pad_edge, 4,
-                                  MURMUR_COLOUR_TEXT_DIM);
+         murmur_draw_text_wrapped(r, MURMUR_FONT_CAPTION, pairing, box->x, box->y, box->w,
+                                  lines, MURMUR_COLOUR_TEXT_DIM);
       } else {
-         murmur_draw_text(r, MURMUR_FONT_BODY, "Signing in...",
-                          m->pad_edge, y, MURMUR_COLOUR_TEXT_DIM);
+         const int body_h = murmur_font_line_height(r, MURMUR_FONT_BODY);
+         murmur_draw_text(r, MURMUR_FONT_BODY, "Signing in...", box->x,
+                          box->y + (box->h - body_h) / 2, MURMUR_COLOUR_TEXT_DIM);
       }
       return;
    }
@@ -245,8 +251,10 @@ draw_status(const murmur_signin *s, murmur_render *r, int y)
    }
 
    SDL_Color colour = s->status_is_error ? MURMUR_COLOUR_ERROR : MURMUR_COLOUR_TEXT;
-   murmur_draw_text_wrapped(r, MURMUR_FONT_CAPTION, s->status,
-                            m->pad_edge, y, m->width - 2 * m->pad_edge, 2, colour);
+   const int used = murmur_text_wrapped_lines(r, MURMUR_FONT_CAPTION, s->status, box->w);
+   const int shown = used < lines ? used : lines;
+   murmur_draw_text_wrapped(r, MURMUR_FONT_CAPTION, s->status, box->x,
+                            box->y + (box->h - shown * line_h) / 2, box->w, lines, colour);
 }
 
 /*
@@ -366,13 +374,13 @@ draw_fields(murmur_signin *s, murmur_render *r, murmur_surface_id surface)
    if (row_h < m->font_body * 2) {
       row_h = m->font_body * 2;
    }
-   /* Five rows (four fields and the button) and two status lines have to fit
-    * between the header and the footer. The rows give up their padding
-    * first, never below what the label and value need, and the GamePad's
-    * never below a fingertip. */
+   /* Five rows (four fields and the button) have to fit between the header
+    * and the footer; the status goes beside the button, not under it, because
+    * with the rows at a readable size there is no room left below them. The
+    * rows give up their padding first, never below what the label and value
+    * need, and the GamePad's never below a fingertip. */
    {
-      const int status_room = 2 * label_h + row_gap;
-      const int avail = murmur_content_bottom(r) - top - status_room - 4 * row_gap;
+      const int avail = murmur_content_bottom(r) - top - 4 * row_gap;
       const int fit = avail / 5;
       const int floor_h = label_h + value_h + 4;
       if (fit < row_h) {
@@ -424,7 +432,12 @@ draw_fields(murmur_signin *s, murmur_render *r, murmur_surface_id surface)
       y += row_h + row_gap;
    }
 
-   SDL_Rect submit = { m->pad_edge, y, row_w, row_h };
+   /* Anything to say (a refusal, "Signing in...", a build that cannot sign
+    * in) narrows the button and goes beside it. */
+   const char *blocker = murmur_session_blocker();
+   const bool busy = murmur_session_busy();
+   const bool side = busy || (blocker != NULL) || s->status[0] != '\0';
+   SDL_Rect submit = { m->pad_edge, y, side ? row_w * 2 / 5 : row_w, row_h };
    murmur_draw_tile(r, &submit, s->focus == ROW_SUBMIT ? 1.0f : 0.0f);
    const int submit_h = murmur_font_line_height(r, MURMUR_FONT_HEADING);
    murmur_draw_text_centred(r, MURMUR_FONT_HEADING, "Sign in", submit.x,
@@ -435,21 +448,21 @@ draw_fields(murmur_signin *s, murmur_render *r, murmur_surface_id surface)
       s->hit_valid = true;
    }
 
-   y += row_h + row_gap;
-
-   /* If sign-in cannot work at all, say so where the status goes, rather than
-    * letting someone type a password into a build that was never going to
-    * send it. Otherwise the status line: two lines, which is all the room the
-    * rows above leave. */
-   const char *blocker = murmur_session_blocker();
-   if (blocker && !murmur_session_busy()) {
-      char note[MURMUR_MESSAGE_MAX];
-      snprintf(note, sizeof(note), "Sign-in is unavailable: %s. "
-                                   "See Diagnostics.", blocker);
-      murmur_draw_text_wrapped(r, MURMUR_FONT_CAPTION, note, m->pad_edge, y, row_w, 2,
-                               MURMUR_COLOUR_ERROR);
-   } else {
-      draw_status(s, r, y);
+   if (side) {
+      const SDL_Rect box = { submit.x + submit.w + m->pad_tile, submit.y,
+                             row_w - submit.w - m->pad_tile, row_h };
+      /* If sign-in cannot work at all, say so here, rather than letting
+       * someone type a password into a build that was never going to send it. */
+      if (blocker && !busy) {
+         char note[MURMUR_MESSAGE_MAX];
+         snprintf(note, sizeof(note), "Sign-in is unavailable: %s. See Diagnostics.", blocker);
+         const int line_h = murmur_font_line_height(r, MURMUR_FONT_CAPTION);
+         const int lines = box.h / (line_h > 0 ? line_h : 1);
+         murmur_draw_text_wrapped(r, MURMUR_FONT_CAPTION, note, box.x, box.y, box.w,
+                                  lines > 0 ? lines : 1, MURMUR_COLOUR_ERROR);
+      } else {
+         draw_status(s, r, &box);
+      }
    }
 
    murmur_draw_hints(r, murmur_session_busy() ? "Working..."
