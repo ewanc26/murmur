@@ -404,6 +404,18 @@ main(int argc, char **argv)
    expect_screen(MURMUR_SCREEN_SIGN_IN, "sign-in");
    shoot("sign-in");
 
+   /* A refused sign-in: the server's words and Murmur's hint, which is the
+    * longest status the form shows. It has to sit above the footer. */
+   murmur_signin_set_status(&g_app->signin,
+                            "Server said: Invalid identifier or password\n"
+                            "The server rejected those details. Check the handle and app "
+                            "password \xe2\x80\x94 an account password will not work here.",
+                            true);
+   draw_frame();
+   save(g_tv, "sign-in-error", "tv");
+   save(g_drc, "sign-in-error", "drc");
+   murmur_signin_set_status(&g_app->signin, "", false);
+
    /* An OAuth pairing in progress. The link and code are placeholders: the
     * real ones are secrets and never leave the pairing screen. */
    SDL_LockMutex(g_session.lock);
