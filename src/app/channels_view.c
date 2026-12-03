@@ -71,9 +71,11 @@ channel_row(int index, murmur_row *out, void *userdata)
    const murmur_channel_list *list = (const murmur_channel_list *) userdata;
    const murmur_channel *c = &list->items[index];
    out->name = c->name;
-   out->tag = c->text ? "#" : "Voice";
+   out->tag = c->text ? "" : "Voice";
    out->caption = c->text ? c->topic : "Voice channels are not supported yet.";
    out->dim = !c->text;
+   out->badge = true;
+   out->badge_icon = c->text ? MURMUR_ICON_HASH : MURMUR_ICON_USERS;
 }
 
 void

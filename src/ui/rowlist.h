@@ -25,6 +25,15 @@ typedef struct {
    const char *tag;      /* caption face after the name, or "" */
    const char *caption;  /* caption face under the name, or "" */
    bool dim;             /* drawn as unavailable */
+
+   /* A rounded badge at the left of the row, the way the Wii U Menu gives
+    * every tile an icon. `badge_icon` is a MURMUR_ICON_* glyph; without one
+    * the first character of `name` is drawn instead. `badge_seed` picks a
+    * stable tint (a Space's DID), so a column of Spaces is not one colour;
+    * NULL uses the accent. No badge is drawn when `badge` is false. */
+   bool badge;
+   const char *badge_icon;
+   const char *badge_seed;
 } murmur_row;
 
 typedef void (*murmur_row_fn)(int index, murmur_row *out, void *userdata);
