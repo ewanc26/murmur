@@ -20,6 +20,7 @@
 #include "input/input.h"
 #include "ui/keyboard.h"
 #include "ui/listnav.h"
+#include "ui/theme.h"
 #include "util/clock.h"
 #include "util/entropy.h"
 #include "util/entropy_gather.h"
@@ -28,6 +29,7 @@
 #include <cJSON.h>
 #include <SDL.h>
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -114,6 +116,51 @@ touch_release_at(murmur_input *in, int x, int y)
    in->touch_x = x;
    in->touch_y = y;
    in->touch_ended = true;
+}
+
+/* --- palette contrast --- */
+
+/* WCAG 2 relative luminance of an sRGB colour. */
+static double
+luminance(SDL_Color c)
+{
+   const double v[3] = { c.r / 255.0, c.g / 255.0, c.b / 255.0 };
+   double l[3];
+   for (int i = 0; i < 3; i++) {
+      l[i] = v[i] <= 0.04045 ? v[i] / 12.92 : pow((v[i] + 0.055) / 1.055, 2.4);
+   }
+   return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2];
+}
+
+static double
+contrast(SDL_Color a, SDL_Color b)
+{
+   const double la = luminance(a), lb = luminance(b);
+   return la > lb ? (la + 0.05) / (lb + 0.05) : (lb + 0.05) / (la + 0.05);
+}
+
+/* Every pairing the screens actually draw text in, held to WCAG AA for normal
+ * text (4.5:1). The TV is read from across a room, so this is a floor, not a
+ * target; ui/theme.c's palette clears it with room to spare. */
+static void
+test_palette_contrast(void)
+{
+   begin("palette contrast");
+   CHECK(contrast(MURMUR_COLOUR_TEXT, MURMUR_COLOUR_TILE) >= 4.5);
+   CHECK(contrast(MURMUR_COLOUR_TEXT_DIM, MURMUR_COLOUR_TILE) >= 4.5);
+   CHECK(contrast(MURMUR_COLOUR_ACCENT_TEXT, MURMUR_COLOUR_TILE) >= 4.5);
+   CHECK(contrast(MURMUR_COLOUR_ERROR, MURMUR_COLOUR_TILE) >= 4.5);
+   CHECK(contrast(MURMUR_COLOUR_TEXT_DIM, MURMUR_COLOUR_CHIP) >= 4.5);
+   CHECK(contrast(MURMUR_COLOUR_ON_ACCENT, MURMUR_COLOUR_ACCENT) >= 4.5);
+   /* The title and its note sit on the band; the footer, a notice and the
+    * empty state's detail sit on the ground, top to bottom. */
+   CHECK(contrast(MURMUR_COLOUR_HEADER_TEXT, MURMUR_COLOUR_BAND_TOP) >= 4.5);
+   CHECK(contrast(MURMUR_COLOUR_TEXT_DIM, MURMUR_COLOUR_BAND_BOTTOM) >= 4.5);
+   CHECK(contrast(MURMUR_COLOUR_TEXT, MURMUR_COLOUR_BG_BOTTOM) >= 4.5);
+   CHECK(contrast(MURMUR_COLOUR_TEXT_DIM, MURMUR_COLOUR_BG_BOTTOM) >= 4.5);
+   CHECK(contrast(MURMUR_COLOUR_ERROR, MURMUR_COLOUR_BG_BOTTOM) >= 4.5);
+   /* The selection ring and the amber bar have to stand off the card. */
+   CHECK(contrast(MURMUR_COLOUR_ACCENT, MURMUR_COLOUR_TILE) >= 3.0);
 }
 
 /* --- service URL normalisation --- */
@@ -1242,6 +1289,7 @@ main(int argc, char **argv)
 
    printf("murmur host tests\n");
 
+   test_palette_contrast();
    test_normalise_service();
    test_rng();
    test_session_store_roundtrip(root);

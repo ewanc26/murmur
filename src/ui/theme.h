@@ -3,11 +3,9 @@
 /*
  * Visual language.
  *
- * AGENTS.md §5 is specific about this: Murmur should read as "a Wii U app that
- * happens to show Bluesky content", not as the Bluesky website in a console
- * wrapper. That means the Wii U menu's blues/whites/light-greys, rounded and
- * slightly glassy tiles rather than flat rectangles, and depth cues rather
- * than a flat mobile-app look.
+ * Murmur is dusk: a night-indigo sky, cards a shade lighter, and sunset amber
+ * for selection and button prompts (ui/theme.c has the values and why). It
+ * reads as its own app, not Cobalt's Wii U menu and not Colibri's web client.
  *
  * The two screens are NOT the same layout at different sizes. The GamePad is
  * a fixed 854x480 held at arm's length; the TV is 1280x720 viewed from across
@@ -33,14 +31,6 @@ typedef enum {
 #define MURMUR_TV_HEIGHT   720
 #define MURMUR_DRC_WIDTH   854
 #define MURMUR_DRC_HEIGHT  480
-
-/* Palette: Wii U menu greys and whites with a murmur-blue accent. The values
- * are runtime state rather than constants because the Settings screen can
- * switch between the light Wii U look, a dark one and a high-contrast one. */
-typedef enum {
-   MURMUR_THEME_LIGHT = 0,
-   MURMUR_THEME_DARK,
-} murmur_theme;
 
 /*
  * Percentages, not point sizes: the two surfaces have their own body size and
@@ -76,21 +66,6 @@ extern SDL_Color MURMUR_COLOUR_ERROR;
 extern SDL_Color MURMUR_COLOUR_PILL;
 /* Small read-only metadata chips (counts, domains) inside a tile. */
 extern SDL_Color MURMUR_COLOUR_CHIP;
-
-/* Switch the palette. The app calls this at startup from the saved setting and
- * immediately when the Settings screen toggles it, before the next frame.
- * High contrast is a separate switch and takes precedence over the theme. */
-void murmur_theme_apply(murmur_theme theme);
-murmur_theme murmur_theme_current(void);
-
-/* Accessibility override: black ground, white text, brighter accents. It
- * applies to whichever theme is selected and is saved independently. */
-void murmur_theme_set_high_contrast(bool on);
-bool murmur_theme_high_contrast(void);
-
-/* Bumped on every palette change. Renderers cache the background gradient and
- * header band textures, so they use this to know when those caches are stale. */
-unsigned murmur_theme_generation(void);
 
 /* Per-surface type scale and spacing. */
 typedef struct {

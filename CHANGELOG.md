@@ -9,6 +9,8 @@ the GitHub release notes, so keep the `## [x.y.z] - date` headings exact.
 
 ### Changed
 
+- Murmur has a look of its own: a dusk sky with a flock of starlings across the top of every screen, darker cards, and a sunset amber that marks what is selected and the buttons to press. Your own messages in a channel have a pale bar down their left edge. ([#7](https://github.com/ewanc26/murmur/pull/7))
+
 - Home puts Spaces in a large tile with the account you are signed in as, and the other entries beside it, each with an icon. The D-pad moves to the tile that is in that direction. ([#4](https://github.com/ewanc26/murmur/pull/4))
 - Spaces each get their initial on a colour of their own, and channels a # (or a people glyph for voice), so a list reads at a glance. ([#4](https://github.com/ewanc26/murmur/pull/4))
 - While an OAuth pairing waits, the sign-in screen shows only the link and the code, large enough to read from across the room. ([#4](https://github.com/ewanc26/murmur/pull/4))
