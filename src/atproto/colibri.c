@@ -4,6 +4,7 @@
 
 #include <cJSON.h>
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -315,11 +316,234 @@ murmur_colibri_apply_categories(const char *json, size_t len, murmur_channel_lis
 
 /* --- Messages --- */
 
-static bool
-nonempty_array(const cJSON *obj, const char *name)
+/* --- Media --- */
+
+murmur_media_kind
+murmur_colibri_media_kind(const char *mime)
 {
-   const cJSON *a = cJSON_GetObjectItemCaseSensitive(obj, name);
-   return cJSON_IsArray(a) && cJSON_GetArraySize(a) > 0;
+   char t[MURMUR_MEDIA_MIME_MAX];
+   size_t n = 0;
+   for (; mime && mime[n] && n + 1 < sizeof t; n++) {
+      char c = mime[n];
+      t[n] = (c >= 'A' && c <= 'Z') ? (char) (c - 'A' + 'a') : c;
+   }
+   t[n] = '\0';
+   if (strcmp(t, "image/gif") == 0) {
+      return MURMUR_MEDIA_GIF;
+   }
+   if (strncmp(t, "image/", 6) == 0) {
+      return MURMUR_MEDIA_IMAGE;
+   }
+   if (strncmp(t, "video/", 6) == 0) {
+      return MURMUR_MEDIA_VIDEO;
+   }
+   if (strncmp(t, "audio/", 6) == 0) {
+      return MURMUR_MEDIA_AUDIO;
+   }
+   return MURMUR_MEDIA_FILE;
+}
+
+/* The raw (still percent-encoded) value of query parameter `name`, as a
+ * pointer into `url` and a length, or NULL. */
+static const char *
+query_param(const char *url, const char *name, size_t *len)
+{
+   const char *q = url ? strchr(url, '?') : NULL;
+   size_t nlen = strlen(name);
+   while (q) {
+      q++;
+      const char *end = q + strcspn(q, "&#");
+      if ((size_t) (end - q) > nlen && strncmp(q, name, nlen) == 0 && q[nlen] == '=') {
+         *len = (size_t) (end - q) - nlen - 1;
+         return q + nlen + 1;
+      }
+      q = *end == '&' ? end : NULL;
+   }
+   return NULL;
+}
+
+bool
+murmur_colibri_media_key(const char *url, char *out, size_t cap)
+{
+   size_t dl = 0, cl = 0;
+   const char *did = query_param(url, "did", &dl);
+   const char *cid = query_param(url, "cid", &cl);
+   if (!out || cap == 0) {
+      return false;
+   }
+   out[0] = '\0';
+   if (!did || !cid || dl == 0 || cl == 0 || dl + cl + 2 > cap) {
+      return false;
+   }
+   snprintf(out, cap, "%.*s %.*s", (int) dl, did, (int) cl, cid);
+   return true;
+}
+
+bool
+murmur_colibri_media_variant(const char *url, const char *variant, char *out, size_t cap)
+{
+   if (!url || !variant || !out || cap == 0 || !strchr(url, '?')) {
+      return false;
+   }
+   size_t vl = 0;
+   const char *v = query_param(url, "variant", &vl);
+   int n;
+   if (v) {
+      n = snprintf(out, cap, "%.*s%s%s", (int) (v - url), url, variant, v + vl);
+   } else {
+      const char *hash = strchr(url, '#');
+      size_t head = hash ? (size_t) (hash - url) : strlen(url);
+      n = snprintf(out, cap, "%.*s&variant=%s%s", (int) head, url, variant, hash ? hash : "");
+   }
+   if (n < 0 || (size_t) n >= cap) {
+      out[0] = '\0';
+      return false;
+   }
+   return true;
+}
+
+int64_t
+murmur_colibri_media_expiry(const char *url)
+{
+   size_t len = 0;
+   const char *v = query_param(url, "exp", &len);
+   int64_t exp = 0;
+   for (size_t i = 0; v && i < len; i++) {
+      if (v[i] < '0' || v[i] > '9' || exp > INT64_MAX / 10 - 10) {
+         return 0;
+      }
+      exp = exp * 10 + (v[i] - '0');
+   }
+   return exp;
+}
+
+static int
+int_field(const cJSON *obj, const char *name)
+{
+   const cJSON *v = cJSON_GetObjectItemCaseSensitive(obj, name);
+   return cJSON_IsNumber(v) && v->valuedouble >= 1 && v->valuedouble <= 100000
+             ? (int) v->valuedouble : 0;
+}
+
+/* Append a messageView's (or forwardView's) attachmentView array, as the
+ * client's splitAttachments reads one: a url and a mimeType are required,
+ * an entry without them is skipped. */
+static void
+add_attachments(murmur_message *m, const cJSON *list)
+{
+   const cJSON *a;
+   cJSON_ArrayForEach(a, list) {
+      const char *url = str_field(a, "url");
+      const char *mime = str_field(a, "mimeType");
+      if (!cJSON_IsObject(a) || !url || !url[0] || !mime || !mime[0]) {
+         continue;
+      }
+      m->attachment_total++;
+      if (m->attachment_count >= MURMUR_ATTACHMENTS_MAX || !fits(url, MURMUR_MEDIA_URL_MAX)) {
+         continue;
+      }
+      murmur_attachment *at = &m->attachments[m->attachment_count++];
+      at->kind = murmur_colibri_media_kind(mime);
+      copy_str(at->url, sizeof(at->url), url);
+      const char *preview = str_field(a, "previewUrl");
+      if (fits(preview, MURMUR_MEDIA_URL_MAX)) {
+         copy_str(at->preview, sizeof(at->preview), preview);
+      }
+      murmur_colibri_media_key(url, at->key, sizeof(at->key));
+      copy_str(at->name, sizeof(at->name), str_field(a, "name"));
+      copy_str(at->mime, sizeof(at->mime), mime);
+      const cJSON *size = cJSON_GetObjectItemCaseSensitive(a, "size");
+      at->size = cJSON_IsNumber(size) && size->valuedouble > 0 ? (int64_t) size->valuedouble : 0;
+      at->width = int_field(a, "width");
+      at->height = int_field(a, "height");
+      if (!at->width || !at->height) {
+         at->width = at->height = 0;
+      }
+      at->spoiler = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(a, "spoiler"));
+      copy_str(at->alt, sizeof(at->alt), str_field(a, "alt"));
+   }
+}
+
+static bool
+string_in(const cJSON *list, const char *s)
+{
+   const cJSON *v;
+   cJSON_ArrayForEach(v, list) {
+      if (cJSON_IsString(v) && v->valuestring && strcmp(v->valuestring, s) == 0) {
+         return true;
+      }
+   }
+   return false;
+}
+
+/* Whether a preview of `uri` is withheld, as the client's embedSuppression
+ * and isEmbedSuppressed decide: the author's suppressedEmbeds, or an
+ * "embeds-suppressed" label, for every link when it has no scope. */
+static bool
+embed_suppressed(const cJSON *message, const char *uri)
+{
+   if (string_in(array_field(message, "suppressedEmbeds"), uri)) {
+      return true;
+   }
+   const cJSON *label;
+   cJSON_ArrayForEach(label, array_field(message, "labels")) {
+      const char *val = str_field(label, "val");
+      if (!val || strcmp(val, "embeds-suppressed") != 0) {
+         continue;
+      }
+      const cJSON *scope = array_field(label, "scope");
+      if (!scope || cJSON_GetArraySize(scope) == 0 || string_in(scope, uri)) {
+         return true;
+      }
+   }
+   return false;
+}
+
+static const char *
+host_of(const char *uri, char *out, size_t cap)
+{
+   const char *p = uri ? strstr(uri, "://") : NULL;
+   p = p ? p + 3 : uri;
+   size_t n = p ? strcspn(p, "/?#") : 0;
+   if (!p || n == 0 || n >= cap) {
+      return NULL;
+   }
+   memcpy(out, p, n);
+   out[n] = '\0';
+   return out;
+}
+
+/* The first linkEmbed left showing, from the message, else from its forward. */
+static void
+take_embed(murmur_message *m, const cJSON *item, const cJSON *forward)
+{
+   const cJSON *sources[2] = {item, forward};
+   for (int s = 0; s < 2 && !m->has_embed; s++) {
+      const cJSON *e;
+      cJSON_ArrayForEach(e, array_field(sources[s], "embeds")) {
+         const char *uri = str_field(e, "uri");
+         if (!cJSON_IsObject(e) || !fits(uri, MURMUR_URI_MAX) || embed_suppressed(item, uri)) {
+            continue;
+         }
+         murmur_link_embed *out = &m->embed;
+         copy_str(out->uri, sizeof(out->uri), uri);
+         copy_str(out->title, sizeof(out->title), str_field(e, "title"));
+         copy_str(out->description, sizeof(out->description), str_field(e, "description"));
+         const char *site = str_field(e, "siteName");
+         char host[MURMUR_NAME_MAX];
+         copy_str(out->site, sizeof(out->site),
+                  (site && site[0]) ? site : host_of(uri, host, sizeof host));
+         const cJSON *image = cJSON_GetObjectItemCaseSensitive(e, "image");
+         const char *src = cJSON_IsObject(image) ? str_field(image, "url") : NULL;
+         if (fits(src, MURMUR_MEDIA_URL_MAX)) {
+            copy_str(out->image, sizeof(out->image), src);
+            out->image_width = int_field(image, "width");
+            out->image_height = int_field(image, "height");
+         }
+         m->has_embed = true;
+         break;
+      }
+   }
 }
 
 static bool
@@ -353,8 +577,17 @@ flatten_message(const cJSON *item, int64_t now, murmur_message *m)
    }
 
    m->edited = str_field(item, "updatedAt") != NULL;
-   m->has_extra = nonempty_array(item, "attachments") || nonempty_array(item, "embeds") ||
-                  cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(item, "forward"));
+
+   add_attachments(m, array_field(item, "attachments"));
+   const cJSON *forward = cJSON_GetObjectItemCaseSensitive(item, "forward");
+   if (cJSON_IsObject(forward)) {
+      m->forwarded = true;
+      copy_str(m->forward_source, sizeof(m->forward_source), str_field(forward, "sourceName"));
+      copy_str(m->forward_text, sizeof(m->forward_text), str_field(forward, "text"));
+      add_attachments(m, array_field(forward, "attachments"));
+   }
+   take_embed(m, item, cJSON_IsObject(forward) ? forward : NULL);
+   m->has_extra = m->attachment_total > 0 || m->has_embed || m->forwarded;
    return true;
 }
 
@@ -389,10 +622,18 @@ murmur_colibri_parse_messages(const char *json, size_t len, const char *channel,
          out->count++;
       }
    }
+   /* Swapped a slice at a time: a message is about 20 KB, too much for a
+    * temporary on the worker's stack. */
    for (int i = 0, j = out->count - 1; i < j; i++, j--) {
-      murmur_message tmp = out->items[i];
-      out->items[i] = out->items[j];
-      out->items[j] = tmp;
+      unsigned char *a = (unsigned char *) &out->items[i];
+      unsigned char *b = (unsigned char *) &out->items[j];
+      unsigned char tmp[256];
+      for (size_t off = 0; off < sizeof(murmur_message); off += sizeof tmp) {
+         size_t n = sizeof(murmur_message) - off < sizeof tmp ? sizeof(murmur_message) - off : sizeof tmp;
+         memcpy(tmp, a + off, n);
+         memcpy(a + off, b + off, n);
+         memcpy(b + off, tmp, n);
+      }
    }
 
    cJSON_Delete(root);

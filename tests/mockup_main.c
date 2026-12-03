@@ -253,7 +253,7 @@ seed_cache(void)
       cJSON_AddItemToArray(arr, m);
    }
    char *json = cJSON_PrintUnformatted(root);
-   murmur_message_list msgs;
+   static murmur_message_list msgs;
    if (!json || !murmur_colibri_parse_messages(json, strlen(json), CH_GENERAL, murmur_time_now(),
                                                &msgs)) {
       printf("FAIL: mock messages did not parse\n");
