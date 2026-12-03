@@ -22,6 +22,8 @@
 #include "atproto/session_internal.h"
 #include "cache/colibri_cache.h"
 #include "input/input.h"
+#include "ui/imagecache.h"
+#include "ui/imageview.h"
 #include "ui/render.h"
 #include "util/clock.h"
 
@@ -47,10 +49,24 @@ static int g_failures;
 
 #define SPACE_DID "did:plc:birdwatchers"
 #define CH_GENERAL "at:space/" SPACE_DID "/social.colibri.beta.channel.text/general"
+#define CH_PHOTOS  "at:space/" SPACE_DID "/social.colibri.beta.channel.text/photos"
+
+/* The thumbnail and viewer caches the app draws media from, one per surface,
+ * filled with pictures this file paints instead of fetching. */
+static murmur_imagecache *g_thumbs[2], *g_viewer[2];
+
+/* Each channel's messages as parsed, with the signed links the SD cache
+ * leaves out; put into the session once the channel is open, as a fetch
+ * would. */
+static murmur_message_list g_linked_general, g_linked_photos;
 
 static void
 draw_frame(void)
 {
+   murmur_imagecache_pump(g_thumbs[0], g_tv);
+   murmur_imagecache_pump(g_thumbs[1], g_drc);
+   murmur_imagecache_pump(g_viewer[0], g_tv);
+   murmur_imagecache_pump(g_viewer[1], g_drc);
    murmur_render_begin(g_tv);
    murmur_app_draw(g_app, g_tv, MURMUR_SURFACE_TV);
    murmur_render_end(g_tv);
@@ -160,6 +176,236 @@ stamp(int64_t seconds_ago, char *out, size_t cap)
    wf_time_format_rfc3339(murmur_time_now() - seconds_ago, out, cap);
 }
 
+/* A media link shaped like the AppView's: did, cid and space, then the
+ * grant. The grant is invented; nothing here is fetched. */
+static void
+media_url(char *out, size_t cap, const char *cid, bool preview)
+{
+   snprintf(out, cap,
+            "https://appview.example/xrpc/social.colibri.beta.blob.get?did=did%%3Aplc%%3Aheron"
+            "&cid=%s&space=at%%3Aspace%%2Fbirds%s&viewer=did%%3Aplc%%3Amockupviewer"
+            "&exp=1796302800&sig=mock",
+            cid, preview ? "&variant=timeline" : "");
+}
+
+static void
+add_picture(cJSON *list, const char *cid, const char *mime, int w, int h, const char *alt,
+            bool spoiler)
+{
+   char url[512], preview[512];
+   media_url(url, sizeof url, cid, false);
+   media_url(preview, sizeof preview, cid, true);
+   cJSON *a = cJSON_CreateObject();
+   cJSON_AddStringToObject(a, "url", url);
+   cJSON_AddStringToObject(a, "previewUrl", preview);
+   cJSON_AddStringToObject(a, "mimeType", mime);
+   cJSON_AddNumberToObject(a, "width", w);
+   cJSON_AddNumberToObject(a, "height", h);
+   if (alt) {
+      cJSON_AddStringToObject(a, "alt", alt);
+   }
+   if (spoiler) {
+      cJSON_AddBoolToObject(a, "spoiler", true);
+   }
+   cJSON_AddItemToArray(list, a);
+}
+
+static void
+add_file(cJSON *list, const char *cid, const char *mime, const char *name, double size)
+{
+   char url[512];
+   media_url(url, sizeof url, cid, false);
+   cJSON *a = cJSON_CreateObject();
+   cJSON_AddStringToObject(a, "url", url);
+   cJSON_AddStringToObject(a, "mimeType", mime);
+   cJSON_AddStringToObject(a, "name", name);
+   cJSON_AddNumberToObject(a, "size", size);
+   cJSON_AddItemToArray(list, a);
+}
+
+/* A picture to stand in for a photo: a sky going down to water or mud, a
+ * low sun, and a line of birds, in colours set by `hue`. */
+static SDL_Surface *
+paint(int w, int h, int hue)
+{
+   SDL_Surface *s = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_ARGB8888);
+   if (!s) {
+      return NULL;
+   }
+   static const Uint8 sky[4][3] = {{96, 140, 196}, {232, 150, 96}, {120, 160, 150}, {150, 120, 190}};
+   static const Uint8 low[4][3] = {{60, 70, 60}, {90, 70, 60}, {50, 70, 90}, {70, 60, 80}};
+   const Uint8 *a = sky[hue & 3], *b = low[hue & 3];
+   const int horizon = h * 3 / 5;
+   for (int y = 0; y < h; y++) {
+      Uint32 *row = (Uint32 *) ((Uint8 *) s->pixels + y * s->pitch);
+      for (int x = 0; x < w; x++) {
+         int r, g, bl;
+         if (y < horizon) {
+            const int t = y * 255 / horizon;
+            r = a[0] + (255 - a[0]) * t / 512;
+            g = a[1] + (230 - a[1]) * t / 512;
+            bl = a[2] + (200 - a[2]) * t / 512;
+            const int dx = x - w * 2 / 3, dy = y - horizon * 4 / 5;
+            if (dx * dx + dy * dy < (h / 12) * (h / 12)) {
+               r = 255; g = 236; bl = 190;
+            }
+         } else {
+            const int t = (y - horizon) * 255 / (h - horizon);
+            r = b[0] + 40 * (255 - t) / 255;
+            g = b[1] + 40 * (255 - t) / 255;
+            bl = b[2] + 40 * (255 - t) / 255;
+            if (((x / 7 + y / 3) % 11) == 0) {
+               r += 30; g += 30; bl += 30;
+            }
+         }
+         row[x] = 0xFF000000u | ((Uint32) (r > 255 ? 255 : r) << 16) |
+                  ((Uint32) (g > 255 ? 255 : g) << 8) | (Uint32) (bl > 255 ? 255 : bl);
+      }
+   }
+   /* Birds: small dark ticks along a line. */
+   for (int k = 0; k < 9; k++) {
+      const int bx = w / 8 + k * w / 14, by = horizon - h / 20 - (k % 3) * h / 60;
+      for (int dx = -w / 90; dx <= w / 90; dx++) {
+         const int y0 = by + (dx < 0 ? -dx : dx) / 2;
+         if (bx + dx >= 0 && bx + dx < w && y0 >= 0 && y0 + 1 < h) {
+            ((Uint32 *) ((Uint8 *) s->pixels + y0 * s->pitch))[bx + dx] = 0xFF1A1A22u;
+            ((Uint32 *) ((Uint8 *) s->pixels + (y0 + 1) * s->pitch))[bx + dx] = 0xFF1A1A22u;
+         }
+      }
+   }
+   return s;
+}
+
+/* Every picture in `list`, painted and handed to the caches under the keys
+ * the screens will ask for. */
+static void
+stock_pictures(const murmur_message_list *list)
+{
+   static const char *variants[2] = {"thumbnail", "timeline"};
+   int hue = 0;
+   for (int i = 0; i < list->count; i++) {
+      const murmur_message *m = &list->items[i];
+      for (int j = 0; j < m->attachment_count; j++, hue++) {
+         const murmur_attachment *a = &m->attachments[j];
+         if (a->kind != MURMUR_MEDIA_IMAGE && a->kind != MURMUR_MEDIA_GIF) {
+            continue;
+         }
+         for (int v = 0; v < 2; v++) {
+            char key[MURMUR_IMAGECACHE_URL_MAX], url[MURMUR_IMAGECACHE_URL_MAX];
+            if (!murmur_media_source(a, variants[v], key, sizeof key, url, sizeof url)) {
+               continue;
+            }
+            const int w = a->width ? a->width : 800, h = a->height ? a->height : 600;
+            murmur_imagecache **caches = v == 0 ? g_thumbs : g_viewer;
+            for (int c = 0; c < 2; c++) {
+               murmur_imagecache_put(caches[c], key, paint(w / 2, h / 2, hue));
+            }
+         }
+      }
+      if (m->has_embed && m->embed.image[0]) {
+         for (int c = 0; c < 2; c++) {
+            murmur_imagecache_put(g_thumbs[c], m->embed.image, paint(240, 240, 3));
+         }
+      }
+   }
+}
+
+/* Put a channel's linked messages into the session, as a fetch would. */
+static void
+show_linked(const murmur_message_list *list)
+{
+   SDL_LockMutex(g_session.lock);
+   g_session.messages = *list;
+   SDL_UnlockMutex(g_session.lock);
+   stock_pictures(list);
+   settle(4);
+}
+
+/* #photos: every kind of media Colibri serves, newest first as it does. */
+static void
+seed_photos(void)
+{
+   char when[40], uri[128];
+   cJSON *root = cJSON_CreateObject();
+   cJSON *arr = cJSON_AddArrayToObject(root, "messages");
+   for (int i = 0; i < 5; i++) {
+      static const int ago[5] = {120, 600, 1800, 3600, 7200};
+      stamp(ago[i], when, sizeof when);
+      snprintf(uri, sizeof uri, "at:space/%s/social.colibri.beta.message/p%d", SPACE_DID, i);
+      cJSON *m = cJSON_CreateObject();
+      cJSON_AddStringToObject(m, "uri", uri);
+      cJSON_AddStringToObject(m, "createdAt", when);
+      cJSON *a = cJSON_AddObjectToObject(m, "author");
+      cJSON *att = cJSON_AddArrayToObject(m, "attachments");
+      switch (i) {
+         case 0:
+            cJSON_AddStringToObject(a, "did", "did:plc:kestrel");
+            cJSON_AddStringToObject(a, "handle", "kestrel.example");
+            cJSON_AddStringToObject(a, "displayName", "Kes");
+            cJSON_AddStringToObject(m, "text", "The whole flock from the hide this morning.");
+            add_picture(att, "flock1", "image/jpeg", 1600, 1067, "Godwits lifting off the water", false);
+            add_picture(att, "flock2", "image/jpeg", 1200, 1200, NULL, false);
+            add_picture(att, "flock3", "image/gif", 800, 600, NULL, false);
+            break;
+         case 1:
+            cJSON_AddStringToObject(a, "did", "did:plc:heron");
+            cJSON_AddStringToObject(a, "handle", "heron.example");
+            cJSON_AddStringToObject(a, "displayName", "Grey Heron Fan");
+            cJSON_AddStringToObject(m, "text", "Not for the squeamish: what the sparrowhawk left.");
+            add_picture(att, "hawk", "image/webp", 1200, 900, NULL, true);
+            break;
+         case 2: {
+            cJSON_AddStringToObject(a, "did", ME_DID);
+            cJSON_AddStringToObject(a, "handle", ME_HANDLE);
+            cJSON_AddStringToObject(a, "displayName", "Wren");
+            cJSON_AddStringToObject(m, "text", "Tide tables and the survey form for Saturday.");
+            add_file(att, "tides", "application/pdf", "tide-tables-december.pdf", 248000);
+            add_file(att, "call", "audio/ogg", "curlew-call.ogg", 1900000);
+            cJSON *embeds = cJSON_AddArrayToObject(m, "embeds");
+            cJSON *e = cJSON_CreateObject();
+            cJSON_AddStringToObject(e, "uri", "https://birds.example/survey/saturday");
+            cJSON_AddStringToObject(e, "title", "Winter wader survey: Saturday 5 December");
+            cJSON_AddStringToObject(e, "siteName", "Estuary Birds");
+            cJSON_AddStringToObject(e, "description", "Meet at the hide car park at 8. Bring a scope if you have one.");
+            cJSON *img = cJSON_AddObjectToObject(e, "image");
+            cJSON_AddStringToObject(img, "url", "https://appview.example/embed/image?u=survey&sig=mock");
+            cJSON_AddItemToArray(embeds, e);
+            break;
+         }
+         case 3: {
+            cJSON_AddStringToObject(a, "did", "did:plc:owl");
+            cJSON_AddStringToObject(a, "handle", "owl.example");
+            cJSON_AddStringToObject(m, "text", "");
+            cJSON *f = cJSON_AddObjectToObject(m, "forward");
+            cJSON_AddStringToObject(f, "sourceName", "sightings");
+            cJSON_AddStringToObject(f, "createdAt", when);
+            cJSON_AddStringToObject(f, "text", "Barn owl hunting along the sea wall at dusk, quartering the rough grass.");
+            cJSON *fa = cJSON_AddArrayToObject(f, "attachments");
+            add_picture(fa, "barnowl", "image/png", 900, 1350, "A barn owl in flight, pale against the dusk", false);
+            break;
+         }
+         default:
+            cJSON_AddStringToObject(a, "did", "did:plc:kestrel");
+            cJSON_AddStringToObject(a, "handle", "kestrel.example");
+            cJSON_AddStringToObject(a, "displayName", "Kes");
+            cJSON_AddStringToObject(m, "text", "Clip of the starlings coming in to roost.");
+            add_file(att, "roost", "video/mp4", "murmuration.mp4", 18400000);
+            break;
+      }
+      cJSON_AddItemToArray(arr, m);
+   }
+   char *json = cJSON_PrintUnformatted(root);
+   if (!json || !murmur_colibri_parse_messages(json, strlen(json), CH_PHOTOS, murmur_time_now(),
+                                               &g_linked_photos)) {
+      printf("FAIL: mock photos did not parse\n");
+      g_failures++;
+   } else {
+      murmur_colibri_cache_save_messages(ME_DID, &g_linked_photos);
+   }
+   free(json);
+   cJSON_Delete(root);
+}
+
 static void
 seed_cache(void)
 {
@@ -248,21 +494,23 @@ seed_cache(void)
       }
       if (ms[i].extra) {
          cJSON *att = cJSON_AddArrayToObject(m, "attachments");
-         cJSON_AddItemToArray(att, cJSON_CreateObject());
+         add_picture(att, "spoonbills", "image/jpeg", 1600, 1067,
+                     "Three spoonbills feeding in a line on the far mudflat", false);
       }
       cJSON_AddItemToArray(arr, m);
    }
    char *json = cJSON_PrintUnformatted(root);
-   static murmur_message_list msgs;
    if (!json || !murmur_colibri_parse_messages(json, strlen(json), CH_GENERAL, murmur_time_now(),
-                                               &msgs)) {
+                                               &g_linked_general)) {
       printf("FAIL: mock messages did not parse\n");
       g_failures++;
    } else {
-      murmur_colibri_cache_save_messages(ME_DID, &msgs);
+      murmur_colibri_cache_save_messages(ME_DID, &g_linked_general);
    }
    free(json);
    cJSON_Delete(root);
+
+   seed_photos();
 }
 
 static void
@@ -322,6 +570,7 @@ walk(const char *prefix)
    }
    press(MURMUR_BTN_CONFIRM);
    expect_screen(MURMUR_SCREEN_CHANNEL, "channel");
+   show_linked(&g_linked_general);
    SHOT("channel");
    press(MURMUR_BTN_CONFIRM);
    SHOT("compose");
@@ -359,6 +608,50 @@ walk(const char *prefix)
    draw_frame();
    save(g_tv, name, "tv");
    save(g_drc, name, "drc");
+   while (murmur_app_screen(g_app) != MURMUR_SCREEN_CHANNELS) {
+      press(MURMUR_BTN_BACK);
+   }
+   clear_notice();
+
+   /* #photos: pictures in a grid, a spoiler, a GIF, files, a link preview
+    * and a forward, then a picture in the viewer. */
+   press(MURMUR_BTN_DOWN);
+   press(MURMUR_BTN_DOWN);
+   press(MURMUR_BTN_CONFIRM);
+   expect_screen(MURMUR_SCREEN_CHANNEL, "photos");
+   show_linked(&g_linked_photos);
+   SHOT("channel-media");
+   press(MURMUR_BTN_UP);
+   press(MURMUR_BTN_UP);
+   SHOT("channel-files");
+   press(MURMUR_BTN_UP);
+   SHOT("channel-forward");
+   for (int i = 0; i < 3; i++) {
+      press(MURMUR_BTN_DOWN);
+   }
+   press(MURMUR_BTN_ALT_X);
+   if (!g_app->imageview.open) {
+      printf("FAIL: X did not open the viewer in %s\n", prefix[0] ? prefix : "split play");
+      g_failures++;
+   }
+   SHOT("viewer");
+   press(MURMUR_BTN_BACK);
+   if (g_app->imageview.open) {
+      printf("FAIL: B did not close the viewer\n");
+      g_failures++;
+   }
+   /* What a relaunch shows: the SD cache keeps no links, so pictures wait
+    * for the fetch rather than loading from an expired one. */
+   murmur_message_list *cached = malloc(sizeof *cached);
+   if (cached && murmur_colibri_cache_load_messages(ME_DID, CH_PHOTOS, murmur_time_now(), cached)) {
+      SDL_LockMutex(g_session.lock);
+      g_session.messages = *cached;
+      SDL_UnlockMutex(g_session.lock);
+      settle(2);
+      SHOT("channel-media-cached");
+   }
+   free(cached);
+
    while (murmur_app_screen(g_app) != MURMUR_SCREEN_HOME) {
       press(MURMUR_BTN_BACK);
    }
@@ -391,6 +684,16 @@ main(int argc, char **argv)
    }
 
    shoot_entropy();
+
+   /* The media caches, sized as main.c sizes them. */
+   g_thumbs[0] = murmur_imagecache_create(320, MURMUR_IMAGE_FIT_CONTAIN);
+   g_thumbs[1] = murmur_imagecache_create(320, MURMUR_IMAGE_FIT_CONTAIN);
+   g_viewer[0] = murmur_imagecache_create(720, MURMUR_IMAGE_FIT_CONTAIN);
+   g_viewer[1] = murmur_imagecache_create(480, MURMUR_IMAGE_FIT_CONTAIN);
+   murmur_render_set_thumbs(g_tv, g_thumbs[0]);
+   murmur_render_set_thumbs(g_drc, g_thumbs[1]);
+   murmur_render_set_viewer(g_tv, g_viewer[0]);
+   murmur_render_set_viewer(g_drc, g_viewer[1]);
 
    /* Sign-in is refused without Wolfram; lift that so the form is drawn. */
    g_session.blocker = NULL;
@@ -468,6 +771,10 @@ main(int argc, char **argv)
    walk("offtv-");
 
    murmur_session_shutdown();
+   for (int i = 0; i < 2; i++) {
+      murmur_imagecache_destroy(g_thumbs[i]);
+      murmur_imagecache_destroy(g_viewer[i]);
+   }
    printf("%s\n", g_failures ? "mockups: FAILED" : "mockups: ok");
    return g_failures ? 1 : 0;
 }
