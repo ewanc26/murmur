@@ -188,10 +188,12 @@ endif
 # UI mockups: every screen drawn by the real app and renderer from invented
 # Colibri data, on the dummy video driver, saved as BMP. No network: the
 # account is marked signed in and the data comes from the SD card cache. Not a
-# console capture; tools/make-mockups.sh turns them into docs/mockups/*.png.
+# console capture; tools/make-mockups.py turns them into docs/mockups/*.png.
+# The harness supplies its own murmur_time_now(), a fixed instant, so ages and
+# anything else drawn from the clock come out the same on every run.
 #---------------------------------------------------------------------------------
 MOCKUP_BIN := $(OUT)/murmur-mockup
-MOCKUP_SOURCES := $(filter-out $(SRC)/main.c, $(SWEEP_SOURCES)) host_stubs.c linkcheck_stubs.c \
+MOCKUP_SOURCES := $(filter-out $(SRC)/main.c $(SRC)/util/clock.c, $(SWEEP_SOURCES)) host_stubs.c linkcheck_stubs.c \
 	$(WOLFRAM_SOURCES)
 
 mockup: $(WOLFRAM_CXX_OBJ)
