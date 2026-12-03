@@ -1,0 +1,293 @@
+#include "app/channel_view.h"
+
+#include "atproto/session.h"
+#include "ui/theme.h"
+#include "util/log.h"
+
+#include <stdio.h>
+#include <string.h>
+
+/* A message never takes more lines than this, so one long message cannot push
+ * the rest of the channel off the screen. The wrapper cuts it with an
+ * ellipsis, as Cobalt's bubbles do. */
+#define MESSAGE_LINES_MAX 6
+
+void
+murmur_channel_view_init(murmur_channel_view *view)
+{
+   if (view) {
+      memset(view, 0, sizeof(*view));
+   }
+}
+
+void
+murmur_channel_view_open(murmur_channel_view *view, const murmur_channel *channel,
+                         const char *space_name)
+{
+   if (!view || !channel) {
+      return;
+   }
+   if (strcmp(view->channel, channel->space) != 0) {
+      view->draft[0] = '\0';
+   }
+   snprintf(view->channel, sizeof view->channel, "%s", channel->space);
+   snprintf(view->title, sizeof view->title, "#%s", channel->name);
+   snprintf(view->subtitle, sizeof view->subtitle, "%s", space_name ? space_name : "");
+   view->offset = 0;
+   view->typing = false;
+}
+
+void
+murmur_channel_view_sent(murmur_channel_view *view)
+{
+   if (view) {
+      view->draft[0] = '\0';
+      view->offset = 0;
+   }
+}
+
+/* The list on screen is this channel's, not one still being replaced. */
+static int
+visible_count(const murmur_channel_view *view, const murmur_message_list *list)
+{
+   return murmur_message_list_same_channel(list, view->channel) ? list->count : 0;
+}
+
+murmur_channel_action
+murmur_channel_view_update(murmur_channel_view *view, const murmur_message_list *list,
+                           const murmur_input *in, bool busy)
+{
+   if (!view || !list || !in) {
+      return MURMUR_CHANNEL_STAY;
+   }
+
+   /* While the keyboard is up it owns the input; its Cancel key closes it. */
+   if (view->typing) {
+      switch (murmur_keyboard_update(&view->kb, in)) {
+         case MURMUR_KB_ACCEPTED:
+         case MURMUR_KB_CANCELLED:
+            view->typing = false;
+            break;
+         case MURMUR_KB_IDLE:
+         default:
+            break;
+      }
+      return MURMUR_CHANNEL_STAY;
+   }
+
+   if (murmur_input_pressed(in, MURMUR_BTN_BACK)) {
+      return MURMUR_CHANNEL_BACK;
+   }
+
+   if (murmur_input_pressed(in, MURMUR_BTN_CONFIRM) && !busy) {
+      view->typing = true;
+      /* Multiline: a message is chat, but a line break in one is ordinary. */
+      murmur_keyboard_open(&view->kb, view->draft, sizeof(view->draft), false, true);
+      return MURMUR_CHANNEL_STAY;
+   }
+
+   if (murmur_input_pressed(in, MURMUR_BTN_ALT_Y) && !busy) {
+      if (murmur_colibri_text_valid(view->draft)) {
+         MURMUR_LOGI("channel: sending a message");
+         return MURMUR_CHANNEL_SEND;
+      }
+      return MURMUR_CHANNEL_STAY;
+   }
+
+   if (murmur_input_pressed(in, MURMUR_BTN_MENU) && !busy) {
+      view->offset = 0;
+      return MURMUR_CHANNEL_REFRESH;
+   }
+
+   const int count = visible_count(view, list);
+   /* Up goes back in time, one message at a time, until the oldest held. */
+   if (murmur_input_pressed(in, MURMUR_BTN_UP) && count > 0 && view->offset < count - 1) {
+      view->offset++;
+   }
+   if (murmur_input_pressed(in, MURMUR_BTN_DOWN) && view->offset > 0) {
+      view->offset--;
+   }
+
+   /* Touch: dragging the channel does what Up and Down do. `shown` is the
+    * message at the bottom of the screen counted from the oldest, which is
+    * the direction a list drag already means. */
+   if (count > 0) {
+      int shown = count - 1 - view->offset;
+      murmur_input_drag_list(in, &shown, count, NULL, 0);
+      view->offset = count - 1 - shown;
+      if (view->offset < 0) {
+         view->offset = 0;
+      }
+   }
+   return MURMUR_CHANNEL_STAY;
+}
+
+/* --- drawing --- */
+
+static int
+message_lines(murmur_render *r, const murmur_message *msg, int inner_w)
+{
+   /* As a remote, the GamePad is the index of the channel the TV shows, so
+    * each message is one line there. */
+   if (murmur_render_remote(r)) {
+      return 1;
+   }
+   int lines = murmur_text_wrapped_lines(r, MURMUR_FONT_BODY, msg->text, inner_w);
+   if (msg->has_extra) {
+      lines++;
+   }
+   if (lines < 1) {
+      lines = 1;
+   }
+   return lines > MESSAGE_LINES_MAX ? MESSAGE_LINES_MAX : lines;
+}
+
+/* The box the draft is typed into while the keyboard is up, directly above
+ * the keyboard. */
+static SDL_Rect
+draft_field(const murmur_metrics *m, murmur_surface_id surface, int body_h)
+{
+   const int h = body_h + m->pad_tile;
+   const SDL_Rect box = { m->pad_edge, m->height - murmur_keyboard_height(surface) - h - m->gap,
+                          m->width - 2 * m->pad_edge, h };
+   return box;
+}
+
+static void
+draw_messages(murmur_channel_view *view, const murmur_message_list *list, const char *me,
+              murmur_render *r, const murmur_metrics *m, murmur_surface_id surface)
+{
+   const int count = visible_count(view, list);
+   const int top = murmur_content_top(r);
+   const int body_h = murmur_font_line_height(r, MURMUR_FONT_BODY);
+   const int caption_h = murmur_font_line_height(r, MURMUR_FONT_CAPTION);
+   const bool reader = murmur_render_reader(r);
+   const SDL_Rect draft = draft_field(m, surface, body_h);
+   const int keys_top = m->height - murmur_keyboard_height(surface);
+   const int footer_top = m->height - m->pad_edge / 2 - murmur_pill_height(r);
+   const int typing_top = reader ? keys_top : draft.y;
+   const int bottom = view->typing ? typing_top - m->gap : footer_top - m->gap;
+
+   if (count == 0) {
+      const bool busy = murmur_session_busy();
+      murmur_draw_empty_state(r, top, bottom, busy ? "Loading..." : "No messages yet",
+                              busy ? "" : "Press A to write the first one.");
+      return;
+   }
+
+   const int newest = count - 1 - view->offset;
+   const int content_w = m->width - 2 * m->pad_edge;
+   /* While typing on the GamePad there is room for a line or two at most;
+    * the messages give up their padding so that line stays on screen. */
+   const bool compact = view->typing && !reader;
+   const int pad = compact ? m->pad_tile / 2 : m->pad_tile;
+   const int head_h = caption_h;
+   const int inner_w = content_w - 2 * pad;
+   int y = bottom;
+
+   for (int i = newest; i >= 0; i--) {
+      const murmur_message *msg = &list->items[i];
+      int lines = message_lines(r, msg, inner_w);
+      int h = pad + head_h + lines * body_h + pad;
+
+      if (y - h < top) {
+         /* Only the newest is worth cutting to fit. */
+         if (i != newest) {
+            break;
+         }
+         const int fit = (y - top - 2 * pad - head_h) / body_h;
+         if (fit < 1) {
+            break;
+         }
+         lines = fit;
+         h = pad + head_h + lines * body_h + pad;
+      }
+      y -= h;
+
+      const bool mine = me && me[0] && strcmp(msg->author_did, me) == 0;
+      SDL_Rect rect = { m->pad_edge, y, content_w, h };
+      /* The account's own messages are lifted slightly, so they can be found
+       * when scrolling back; selection is not drawn because nothing is
+       * selectable in v0.1. */
+      murmur_draw_tile(r, &rect, mine ? 0.35f : 0.0f);
+
+      /* Who and when, on one caption line: "Name  @handle", age on the right. */
+      char who[MURMUR_NAME_MAX + MURMUR_ACTOR_HANDLE_MAX + 8];
+      if (msg->author_handle[0] && strcmp(msg->author_name, msg->author_handle) != 0) {
+         snprintf(who, sizeof who, "%s  @%s", msg->author_name, msg->author_handle);
+      } else {
+         snprintf(who, sizeof who, "@%s",
+                  msg->author_handle[0] ? msg->author_handle : msg->author_did);
+      }
+      char when[MURMUR_AGE_MAX + 12];
+      snprintf(when, sizeof when, "%s%s", msg->age, msg->edited ? " (edited)" : "");
+      int when_w = 0;
+      if (when[0]) {
+         murmur_text_size(r, MURMUR_FONT_CAPTION, when, &when_w, NULL);
+         murmur_draw_text(r, MURMUR_FONT_CAPTION, when, rect.x + rect.w - pad - when_w,
+                          rect.y + pad, MURMUR_COLOUR_TEXT_DIM);
+      }
+      murmur_draw_text_fitted(r, MURMUR_FONT_CAPTION, who, rect.x + pad, rect.y + pad,
+                              inner_w - when_w - pad, MURMUR_COLOUR_ACCENT_TEXT);
+
+      int text_lines = lines;
+      if (msg->has_extra && lines > 1 && !murmur_render_remote(r)) {
+         text_lines--;
+      }
+      if (msg->text[0]) {
+         murmur_draw_text_wrapped(r, MURMUR_FONT_BODY, msg->text, rect.x + pad,
+                                  rect.y + pad + head_h, inner_w, text_lines, MURMUR_COLOUR_TEXT);
+      }
+      /* Attachments, forwards and link previews are a marker, never a guess,
+       * as Cobalt's embeds are. */
+      if (msg->has_extra && (lines > text_lines || !msg->text[0])) {
+         const int marker_y = rect.y + pad + head_h + (msg->text[0] ? text_lines : 0) * body_h;
+         murmur_draw_text(r, MURMUR_FONT_CAPTION, "[attachment - open in Colibri to see it]",
+                          rect.x + pad, marker_y, MURMUR_COLOUR_TEXT_DIM);
+      }
+      y -= m->gap / 2;
+   }
+}
+
+void
+murmur_channel_view_draw(murmur_channel_view *view, const murmur_message_list *list,
+                         const char *me, murmur_render *r, murmur_surface_id surface)
+{
+   if (!view || !list || !r) {
+      return;
+   }
+   const murmur_metrics *m = murmur_render_metrics(r);
+   murmur_draw_page_title(r, view->title, murmur_session_busy() ? "Loading..." : view->subtitle);
+
+   const int body_h = murmur_font_line_height(r, MURMUR_FONT_BODY);
+   const int kb_h = murmur_keyboard_height(surface);
+
+   draw_messages(view, list, me, r, m, surface);
+
+   if (view->typing) {
+      char shown[MURMUR_MESSAGE_TEXT_MAX + 8];
+      murmur_keyboard_display_text(&view->kb, shown, sizeof(shown));
+      const SDL_Rect keys = { 0, m->height - kb_h, m->width, kb_h };
+      if (murmur_render_reader(r)) {
+         /* Split play: the keys are on the GamePad, so the TV shows the
+          * message being written in the space they would take. */
+         murmur_draw_typing_panel(r, &keys, "Writing on the GamePad", shown);
+         return;
+      }
+      const SDL_Rect draft = draft_field(m, surface, body_h);
+      murmur_draw_tile(r, &draft, 1.0f);
+      murmur_draw_text_wrapped(r, MURMUR_FONT_BODY, shown, draft.x + m->pad_tile,
+                               draft.y + (draft.h - body_h) / 2, draft.w - 2 * m->pad_tile, 1,
+                               MURMUR_COLOUR_TEXT);
+      murmur_keyboard_draw(&view->kb, r, surface, &keys);
+      return;
+   }
+
+   if (murmur_session_busy()) {
+      murmur_draw_hints(r, "Working...");
+   } else if (view->draft[0]) {
+      murmur_draw_hints(r, "A: edit message   Y: send");
+   } else {
+      murmur_draw_hints(r, "A: write   Up/Down: older   +: refresh");
+   }
+}

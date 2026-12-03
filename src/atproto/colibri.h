@@ -1,0 +1,217 @@
+#pragma once
+
+/*
+ * Colibri's AppView, flattened for drawing.
+ *
+ * Colibri (colibri.social) is group chat on AT Protocol Spaces. A Colibri
+ * Space -- a "community" on the wire -- holds channels, and each channel is an
+ * ATproto space of its own whose messages live in their authors' repos. Murmur
+ * reads all of that through Colibri's AppView, which already aggregates the
+ * members' repos and checks who may read what, rather than syncing each
+ * member's space repo itself: Wolfram's Spaces credential and signing code is
+ * hosted-only (WOLFRAM_BUILD_SPACES is refused on console builds), so a Wii U
+ * cannot present a space credential to a repo host today. See AGENTS.md §13.
+ *
+ * Nothing here is invented. Every NSID and field comes from Colibri's
+ * published lexicons, `social.colibri.beta.*` in colibri-social/api
+ * (packages/lexicons). Wolfram does not vendor those lexicons yet, so they are
+ * named here as strings and the calls go through Wolfram's generic XRPC
+ * client. When Wolfram grows typed wrappers, this file loses its parsers.
+ *
+ * Like Cobalt's feed.c, a fetch is flattened once into fixed-size structs
+ * with everything pre-formatted, so drawing touches only char arrays and a
+ * hostile AppView cannot make the client allocate per frame.
+ *
+ * Pure: cJSON and wolfram/time.h only, so the host tests cover all of it.
+ */
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* The hosted AppView's service reference. Requests go to the user's own PDS
+ * with `atproto-proxy` set to this, and the PDS mints the service-auth token
+ * (Colibri docs, "AppView Specification", Service identity). */
+#define MURMUR_COLIBRI_APPVIEW "did:web:api.colibri.social#colibri_appview"
+
+#define MURMUR_NSID_LIST_COMMUNITIES "social.colibri.beta.actor.listCommunities"
+#define MURMUR_NSID_LIST_CHANNELS    "social.colibri.beta.community.listChannels"
+#define MURMUR_NSID_LIST_MESSAGES    "social.colibri.beta.channel.listMessages"
+#define MURMUR_NSID_POLYFILL_STATUS  "social.colibri.beta.polyfill.getStatus"
+#define MURMUR_NSID_POLYFILL_WRITES  "social.colibri.beta.polyfill.applyWrites"
+#define MURMUR_NSID_MESSAGE          "social.colibri.beta.message"
+#define MURMUR_NSID_CHANNEL_TEXT     "social.colibri.beta.channel.text"
+/* The PDS's own write into a space repo, for a member whose PDS hosts it. */
+#define MURMUR_NSID_SPACE_CREATE     "com.atproto.space.createRecord"
+
+#define MURMUR_ACTOR_DID_MAX        192
+#define MURMUR_ACTOR_HANDLE_MAX     256
+#define MURMUR_NAME_MAX       128
+/* A space-ref is at:space/<authority>/<type>/<skey>; the type alone can be a
+ * long NSID, so leave room. */
+#define MURMUR_SPACE_REF_MAX  384
+#define MURMUR_URI_MAX        512
+#define MURMUR_RKEY_MAX       64
+#define MURMUR_CURSOR_MAX     256
+#define MURMUR_AGE_MAX        24
+#define MURMUR_STAMP_MAX      40
+/* social.colibri.beta.message caps `text` at 2048; the terminator is ours. */
+#define MURMUR_MESSAGE_TEXT_MAX 2049
+
+/* Fixed windows. A longer list is cut, not grown; see AGENTS.md §13. */
+#define MURMUR_SPACES_MAX     48
+#define MURMUR_CHANNELS_MAX   64
+#define MURMUR_MESSAGES_MAX   60
+
+/* --- Spaces (communityView) --- */
+
+typedef struct {
+   char did[MURMUR_ACTOR_DID_MAX];
+   char handle[MURMUR_ACTOR_HANDLE_MAX];
+   char name[MURMUR_NAME_MAX];
+   /* The AppView that manages this Space. When it is not Colibri's own, the
+    * user's AppView forwards for it (Colibri docs, Federation), so Murmur
+    * still talks to one AppView; it only shows the fact. */
+   char managing_app[MURMUR_ACTOR_DID_MAX];
+   /* Listed in `unavailable`: its AppView did not answer. Kept in the list
+    * and shown as unreachable, as the lexicon asks. */
+   bool unavailable;
+} murmur_space;
+
+typedef struct {
+   murmur_space items[MURMUR_SPACES_MAX];
+   int count;
+} murmur_space_list;
+
+/* --- Channels (channelView) --- */
+
+typedef struct {
+   char space[MURMUR_SPACE_REF_MAX];   /* the channel's identity */
+   char name[MURMUR_NAME_MAX];
+   char topic[MURMUR_NAME_MAX];
+   /* A text channel. Voice channels are listed but cannot be opened. */
+   bool text;
+} murmur_channel;
+
+typedef struct {
+   char community[MURMUR_ACTOR_DID_MAX];     /* whose channels these are */
+   murmur_channel items[MURMUR_CHANNELS_MAX];
+   int count;
+} murmur_channel_list;
+
+/* --- Messages (messageView) --- */
+
+typedef struct {
+   char uri[MURMUR_URI_MAX];
+   char rkey[MURMUR_RKEY_MAX];
+   char author_did[MURMUR_ACTOR_DID_MAX];
+   char author_handle[MURMUR_ACTOR_HANDLE_MAX];
+   char author_name[MURMUR_NAME_MAX];
+   char text[MURMUR_MESSAGE_TEXT_MAX];
+   char created_at[MURMUR_STAMP_MAX];  /* as sent, for the cache */
+   int64_t created;                    /* epoch seconds, 0 when unparseable */
+   char age[MURMUR_AGE_MAX];           /* "5m", formatted at flatten time */
+   bool edited;
+   /* The message carried something Murmur does not draw (attachments, a
+    * forward, link previews). Shown as a marker, never guessed at. */
+   bool has_extra;
+} murmur_message;
+
+typedef struct {
+   char channel[MURMUR_SPACE_REF_MAX]; /* whose messages these are */
+   /* Oldest first, so the newest is at the bottom of the screen and at
+    * items[count - 1]. The AppView serves newest first; flatten reverses. */
+   murmur_message items[MURMUR_MESSAGES_MAX];
+   int count;
+} murmur_message_list;
+
+/* Where the signed-in account's space repos live, from polyfill.getStatus.
+ * It decides which method a send uses (Colibri docs, Writing records). */
+typedef enum {
+   MURMUR_HOST_UNKNOWN = 0,
+   MURMUR_HOST_NATIVE,     /* the PDS: com.atproto.space.createRecord */
+   MURMUR_HOST_POLYFILL,   /* the AppView: polyfill.applyWrites */
+   MURMUR_HOST_MIGRATING,  /* the AppView stays authoritative: applyWrites */
+} murmur_host_mode;
+
+void murmur_space_list_reset(murmur_space_list *list);
+void murmur_channel_list_reset(murmur_channel_list *list);
+void murmur_message_list_reset(murmur_message_list *list);
+
+/*
+ * Parse a listCommunities response. Entries missing a required field (`did`,
+ * `name`) are skipped, not guessed. Returns false only when the body is not
+ * the expected object; an empty list is success.
+ */
+bool murmur_colibri_parse_spaces(const char *json, size_t len, murmur_space_list *out);
+
+/* Parse a listChannels response for `community`. Same rules. */
+bool murmur_colibri_parse_channels(const char *json, size_t len, const char *community,
+                                   murmur_channel_list *out);
+
+/*
+ * Parse a listMessages page (newest first, as served) into `out`, oldest
+ * first. `now` is epoch seconds for the relative ages. Messages without a
+ * `uri`, `author.did` or `createdAt` are skipped.
+ */
+bool murmur_colibri_parse_messages(const char *json, size_t len, const char *channel,
+                                   int64_t now, murmur_message_list *out);
+
+/* Parse polyfill.getStatus's `mode`. An unknown value is UNKNOWN. */
+murmur_host_mode murmur_colibri_parse_host_mode(const char *json, size_t len);
+
+/* True when a message should be written to the user's PDS rather than the
+ * AppView. Follows Colibri's own client (packages/app/src/data/polyfill/
+ * host-mode.ts): POLYFILL and MIGRATING go to the AppView, and everything
+ * else -- NATIVE, an unknown mode, or a getStatus that failed -- goes to the
+ * PDS. */
+bool murmur_colibri_send_via_pds(murmur_host_mode mode);
+
+/* True when a failed write means "wrong host", so the send should be retried
+ * once on the other one. Same test as the client's isHostMismatch: the XRPC
+ * error RepoNotHosted, MethodNotImplemented or SpacesUnsupported, or HTTP
+ * 501. `error` may be NULL. */
+bool murmur_colibri_host_mismatch(const char *error, long http_status);
+
+/*
+ * Rewrite a space reference into the canonical `at:space/...` form. Colibri
+ * still accepts and may serve the legacy `at://<authority>/space/...` form
+ * (packages/lib/src/protocol/space-ref.ts, canonicalSpaceUri); Wolfram's
+ * wf_space_uri_parse only takes the canonical one. Anything that is not a
+ * complete space reference or space record URI is copied unchanged. Returns
+ * false only when `out` is too small.
+ */
+bool murmur_colibri_canonical_space(const char *in, char *out, size_t cap);
+
+/* A message body is sendable: non-empty after trimming, and within the
+ * lexicon's 2048 bytes. */
+bool murmur_colibri_text_valid(const char *text);
+
+/*
+ * The JSON body for sending `text` into `channel` at time `created_at`
+ * (RFC 3339, UTC) under record key `rkey` (a TID the caller mints, as the
+ * Colibri client does, so a retry on the other host writes the same record).
+ * `repo` is the author's DID, used only by the PDS form. Returns a heap
+ * string the caller frees, or NULL.
+ *
+ *   PDS:      com.atproto.space.createRecord {space, repo, collection, rkey, record}
+ *   AppView:  polyfill.applyWrites {space, writes: [{$type: #create, collection, rkey, value}]}
+ *
+ * The record matches the client's buildMessageRecord for a plain message:
+ * $type, text and createdAt. Facets, replies and attachments are out of
+ * scope for v0.1.
+ */
+char *murmur_colibri_send_body(bool via_pds, const char *channel, const char *repo,
+                               const char *rkey, const char *text, const char *created_at);
+
+/* Copy a parsed message list into the screen's buffer only if it is for the
+ * same channel; keeps a late page from landing on the wrong channel. */
+bool murmur_message_list_same_channel(const murmur_message_list *a, const char *channel);
+
+#ifdef __cplusplus
+}
+#endif

@@ -1,0 +1,405 @@
+#include "app/signin.h"
+#include "util/log.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#define FIELD_SERVICE    0
+#define FIELD_IDENTIFIER 1
+#define FIELD_PASSWORD   2
+#define ROW_SHOW_PASSWORD 3
+#define ROW_SUBMIT       4
+
+typedef struct {
+   const char *label;
+   const char *placeholder;
+   bool masked;
+} field_def;
+
+static const field_def FIELDS[] = {
+   { "Service / OAuth node", "https://auth.example", false },
+   { "Handle or email",      "you.bsky.social",      false },
+   { "App password (optional)", "xxxx-xxxx-xxxx-xxxx", true },
+};
+
+static char *
+field_buffer(murmur_signin *s, int index, size_t *out_capacity)
+{
+   switch (index) {
+      case FIELD_SERVICE:
+         *out_capacity = sizeof(s->service);
+         return s->service;
+      case FIELD_IDENTIFIER:
+         *out_capacity = sizeof(s->identifier);
+         return s->identifier;
+      case FIELD_PASSWORD:
+         *out_capacity = sizeof(s->password);
+         return s->password;
+      default:
+         *out_capacity = 0;
+         return NULL;
+   }
+}
+
+void
+murmur_signin_init(murmur_signin *s)
+{
+   if (!s) {
+      return;
+   }
+   memset(s, 0, sizeof(*s));
+   s->editing = -1;
+   /* Start on the identifier: the server field is prefilled for almost
+    * everyone, and making people step past it every time is friction for no
+    * reason. */
+   s->focus = FIELD_IDENTIFIER;
+}
+
+void
+murmur_signin_clear_password(murmur_signin *s)
+{
+   if (!s) {
+      return;
+   }
+   /* Through a volatile pointer so the compiler cannot drop the store as dead.
+    * The keyboard may still point at this buffer, which is fine — it is
+    * re-opened against it on the next edit. */
+   volatile char *p = s->password;
+   for (size_t i = 0; i < sizeof(s->password); i++) {
+      p[i] = '\0';
+   }
+   /* Leaving the screen hides the password again, so the next visit starts masked. */
+   s->show_password = false;
+}
+
+void
+murmur_signin_set_status(murmur_signin *s, const char *message, bool is_error)
+{
+   if (!s) {
+      return;
+   }
+   snprintf(s->status, sizeof(s->status), "%s", message ? message : "");
+   s->status_is_error = is_error;
+}
+
+/* --- input --- */
+
+static void
+begin_edit(murmur_signin *s, int field)
+{
+   size_t capacity = 0;
+   char *buffer = field_buffer(s, field, &capacity);
+   if (!buffer) {
+      return;
+   }
+
+   s->editing = field;
+   /* The editor masks the app password unless the user has asked to see it. */
+   const bool masked = FIELDS[field].masked && !s->show_password;
+   murmur_keyboard_open(&s->kb, buffer, capacity, masked, false);
+   MURMUR_LOGD("signin: editing field %d", field);
+}
+
+murmur_signin_action
+murmur_signin_update(murmur_signin *s, const murmur_input *in)
+{
+   if (!s || !in) {
+      return MURMUR_SIGNIN_STAY;
+   }
+
+   /* A request is in flight: the screen is showing progress, and letting the
+    * user edit fields that have already been handed to the worker would only
+    * mislead them about what is being sent. */
+   if (murmur_session_busy()) {
+      return MURMUR_SIGNIN_STAY;
+   }
+
+   if (s->editing >= 0) {
+      switch (murmur_keyboard_update(&s->kb, in)) {
+         case MURMUR_KB_ACCEPTED:
+            MURMUR_LOGD("signin: field %d committed", s->editing);
+            s->editing = -1;
+            break;
+         case MURMUR_KB_CANCELLED:
+            /* The buffer was edited in place, so cancelling keeps what was
+             * typed rather than reverting. Backspace is on B for corrections;
+             * a revert would need a snapshot per field for little gain. */
+            s->editing = -1;
+            break;
+         case MURMUR_KB_IDLE:
+         default:
+            break;
+      }
+      return MURMUR_SIGNIN_STAY;
+   }
+
+   if (murmur_input_pressed(in, MURMUR_BTN_DOWN)) {
+      s->focus = (s->focus + 1) % MURMUR_SIGNIN_ROWS;
+   }
+   if (murmur_input_pressed(in, MURMUR_BTN_UP)) {
+      s->focus = (s->focus + MURMUR_SIGNIN_ROWS - 1) % MURMUR_SIGNIN_ROWS;
+   }
+
+   if (murmur_input_pressed(in, MURMUR_BTN_BACK)) {
+      return MURMUR_SIGNIN_BACK;
+   }
+
+   int activated = -1;
+   if (murmur_input_pressed(in, MURMUR_BTN_CONFIRM)) {
+      activated = s->focus;
+   } else if (s->hit_valid && in->touch_ended) {
+      for (int i = 0; i < MURMUR_SIGNIN_ROWS; i++) {
+         if (murmur_input_tapped(in, &s->hit[i])) {
+            s->focus = i;
+            activated = i;
+            break;
+         }
+      }
+   }
+
+   if (activated < 0) {
+      return MURMUR_SIGNIN_STAY;
+   }
+
+   if (activated == ROW_SHOW_PASSWORD) {
+      s->show_password = !s->show_password;
+      return MURMUR_SIGNIN_STAY;
+   }
+
+   if (activated != ROW_SUBMIT) {
+      begin_edit(s, activated);
+      return MURMUR_SIGNIN_STAY;
+   }
+
+   if (s->identifier[0] == '\0') {
+      murmur_signin_set_status(s, "Enter the handle or email for the account.", true);
+      s->focus = FIELD_IDENTIFIER;
+      return MURMUR_SIGNIN_STAY;
+   }
+   /*
+    * An empty password deliberately selects browser OAuth. The service field
+    * is then the hosted Wolfram OAuth node URL. Keeping the app-password path
+    * available makes direct PDS sign-in and older self-hosted setups continue
+    * to work without a second screen.
+    */
+   return MURMUR_SIGNIN_SUBMIT;
+}
+
+/* --- drawing --- */
+
+/* What a field shows when it has no value yet. */
+static const char *
+field_display(const murmur_signin *s, int index, char *scratch, size_t scratch_size)
+{
+   size_t capacity = 0;
+   const char *value = field_buffer((murmur_signin *) s, index, &capacity);
+
+   if (!value || value[0] == '\0') {
+      return FIELDS[index].placeholder;
+   }
+
+   if (!FIELDS[index].masked) {
+      return value;
+   }
+
+   /* Hidden unless the user has turned on the show-password toggle. The TV is
+    * a shared screen and this app is used in a living room, so the default
+    * stays masked. */
+   if (s->show_password) {
+      return value;
+   }
+   size_t chars = strlen(value);
+   if (chars > scratch_size - 1) {
+      chars = scratch_size - 1;
+   }
+   memset(scratch, '*', chars);
+   scratch[chars] = '\0';
+   return scratch;
+}
+
+static void
+draw_status(const murmur_signin *s, murmur_render *r, int y)
+{
+   const murmur_metrics *m = murmur_render_metrics(r);
+
+   if (murmur_session_busy()) {
+      const char *pair_url = murmur_session_pair_url();
+      const char *pair_code = murmur_session_pair_code();
+      if (pair_url && pair_url[0]) {
+         char pairing[MURMUR_OAUTH_URL_MAX + 64];
+         snprintf(pairing, sizeof(pairing),
+                  "Open this link on another device: %s\nPair code: %s",
+                  pair_url, pair_code ? pair_code : "");
+         murmur_draw_text_wrapped(r, MURMUR_FONT_CAPTION, pairing,
+                                  m->pad_edge, y, m->width - 2 * m->pad_edge, 4,
+                                  MURMUR_COLOUR_TEXT_DIM);
+      } else {
+         murmur_draw_text(r, MURMUR_FONT_BODY, "Signing in...",
+                          m->pad_edge, y, MURMUR_COLOUR_TEXT_DIM);
+      }
+      return;
+   }
+
+   if (s->status[0] == '\0') {
+      return;
+   }
+
+   SDL_Color colour = s->status_is_error ? MURMUR_COLOUR_ERROR : MURMUR_COLOUR_TEXT;
+   murmur_draw_text_wrapped(r, MURMUR_FONT_CAPTION, s->status,
+                            m->pad_edge, y, m->width - 2 * m->pad_edge, 2, colour);
+}
+
+/* The whole-screen single-field view used while the keyboard is up. */
+static void
+draw_editing(murmur_signin *s, murmur_render *r, murmur_surface_id surface)
+{
+   const murmur_metrics *m = murmur_render_metrics(r);
+   const int field = s->editing;
+
+   murmur_draw_page_title(r, FIELDS[field].label,
+                          field == FIELD_PASSWORD
+                             ? "App password, not your account password"
+                             : "A / touch: type     B: backspace");
+
+   /* Split play: the keys are on the GamePad, so the TV mirrors what is being
+    * entered. The password is masked for the same reason it is on the pad —
+    * display text is already the masked form. */
+   if (murmur_render_reader(r)) {
+      char shown[128];
+      char caption[96];
+      murmur_keyboard_display_text(&s->kb, shown, sizeof(shown));
+      snprintf(caption, sizeof(caption), "%s, on the GamePad", FIELDS[field].label);
+      const SDL_Rect panel = murmur_typing_area(r);
+      murmur_draw_typing_panel(r, &panel, caption, shown);
+      return;
+   }
+
+   const int top = murmur_content_top(r);
+   const int value_h = m->font_body * 2;
+
+   SDL_Rect value_rect = { m->pad_edge, top, m->width - 2 * m->pad_edge, value_h };
+   murmur_draw_tile(r, &value_rect, 1.0f);
+
+   char shown[128];
+   murmur_keyboard_display_text(&s->kb, shown, sizeof(shown));
+   const int text_h = murmur_font_line_height(r, MURMUR_FONT_BODY);
+   murmur_draw_text_fitted(r, MURMUR_FONT_BODY, shown, value_rect.x + m->pad_tile,
+                           value_rect.y + (value_h - text_h) / 2,
+                           value_rect.w - 2 * m->pad_tile, MURMUR_COLOUR_TEXT);
+
+   SDL_Rect keys = {
+      m->pad_edge,
+      value_rect.y + value_h + m->gap,
+      m->width - 2 * m->pad_edge,
+      murmur_keyboard_height(surface),
+   };
+   murmur_keyboard_draw(&s->kb, r, surface, &keys);
+}
+
+static void
+draw_fields(murmur_signin *s, murmur_render *r, murmur_surface_id surface)
+{
+   const murmur_metrics *m = murmur_render_metrics(r);
+   const bool touchable = (surface == MURMUR_SURFACE_DRC);
+
+   murmur_draw_page_title(r, "Sign in",
+                          "Leave App password empty to use browser OAuth");
+
+   const int top = murmur_content_top(r);
+   const int row_w = m->width - 2 * m->pad_edge;
+   const int row_gap = m->gap;
+
+   /*
+    * A field row stacks its label above its value, so the height comes from
+    * the two fonts rather than a guess. The floor keeps the row a usable touch
+    * target if the font failed to load and the line heights come back as zero.
+    */
+   const int label_h = murmur_font_line_height(r, MURMUR_FONT_CAPTION);
+   const int value_h = murmur_font_line_height(r, MURMUR_FONT_BODY);
+   int row_h = m->pad_tile + label_h + value_h;
+   if (row_h < m->font_body * 2) {
+      row_h = m->font_body * 2;
+   }
+
+   int y = top;
+   for (int i = 0; i <= ROW_SHOW_PASSWORD; i++) {
+      SDL_Rect row = { m->pad_edge, y, row_w, row_h };
+      const bool focused = (s->focus == i);
+      murmur_draw_tile(r, &row, focused ? 1.0f : 0.0f);
+
+      if (i == ROW_SHOW_PASSWORD) {
+         /* A toggle, not a field: its value is On or Off, never the password. */
+         murmur_draw_text(r, MURMUR_FONT_CAPTION, "Show app password",
+                          row.x + m->pad_tile, row.y + m->pad_tile / 2,
+                          MURMUR_COLOUR_TEXT_DIM);
+         murmur_draw_text(r, MURMUR_FONT_BODY, s->show_password ? "On" : "Off",
+                          row.x + m->pad_tile,
+                          row.y + m->pad_tile / 2 + label_h,
+                          MURMUR_COLOUR_TEXT);
+      } else {
+         murmur_draw_text(r, MURMUR_FONT_CAPTION, FIELDS[i].label,
+                          row.x + m->pad_tile, row.y + m->pad_tile / 2,
+                          MURMUR_COLOUR_TEXT_DIM);
+
+         char scratch[MURMUR_PASSWORD_MAX];
+         const char *shown = field_display(s, i, scratch, sizeof(scratch));
+
+         size_t capacity = 0;
+         const char *raw = field_buffer(s, i, &capacity);
+         const bool empty = (!raw || raw[0] == '\0');
+
+         murmur_draw_text_fitted(r, MURMUR_FONT_BODY, shown,
+                                 row.x + m->pad_tile,
+                                 row.y + m->pad_tile / 2 + label_h,
+                                 row_w - 2 * m->pad_tile,
+                                 empty ? MURMUR_COLOUR_TEXT_DIM : MURMUR_COLOUR_TEXT);
+      }
+
+      if (touchable) {
+         s->hit[i] = row;
+      }
+      y += row_h + row_gap;
+   }
+
+   SDL_Rect submit = { m->pad_edge, y, row_w, row_h };
+   murmur_draw_tile(r, &submit, s->focus == ROW_SUBMIT ? 1.0f : 0.0f);
+   const int submit_h = murmur_font_line_height(r, MURMUR_FONT_HEADING);
+   murmur_draw_text_centred(r, MURMUR_FONT_HEADING, "Sign in", submit.x,
+                            submit.y + (row_h - submit_h) / 2, submit.w,
+                            MURMUR_COLOUR_ACCENT_TEXT);
+   if (touchable) {
+      s->hit[ROW_SUBMIT] = submit;
+      s->hit_valid = true;
+   }
+
+   y += row_h + row_gap;
+   /* Two lines, not three: the unavailable-build note below needs the space
+    * more than a long error message does. */
+   draw_status(s, r, y);
+
+   /* If sign-in cannot work at all, say so here rather than letting someone
+    * type a password into a build that was never going to send it. */
+   const char *blocker = murmur_session_blocker();
+   if (blocker && !murmur_session_busy()) {
+      char note[MURMUR_MESSAGE_MAX];
+      snprintf(note, sizeof(note), "Sign-in is unavailable: %s. "
+                                   "See Diagnostics.", blocker);
+      murmur_draw_text_wrapped(r, MURMUR_FONT_CAPTION, note, m->pad_edge,
+                               m->height - m->pad_edge - 2 * m->font_caption,
+                               row_w, 2, MURMUR_COLOUR_ERROR);
+   }
+}
+
+void
+murmur_signin_draw(murmur_signin *s, murmur_render *r, murmur_surface_id surface)
+{
+   if (!s || !r) {
+      return;
+   }
+
+   if (s->editing >= 0) {
+      draw_editing(s, r, surface);
+   } else {
+      draw_fields(s, r, surface);
+   }
+}

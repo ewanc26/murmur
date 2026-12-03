@@ -1,0 +1,474 @@
+/*
+ * Colibri: the Spaces list, a Space's channels, a channel's messages, and
+ * sending a message. The runners run on the worker; the begin_ calls on the
+ * frame loop.
+ *
+ * Every request goes through Wolfram's XRPC client, the one the agent owns,
+ * so the agent's own refresh-and-retry covers it. AppView calls set the
+ * `atproto-proxy` header to Colibri's AppView for the length of one request
+ * and clear it again, because the same client also talks to the PDS itself
+ * (com.atproto.space.createRecord) and a header left behind would send that
+ * to the AppView too. This is the same split Colibri's own client makes
+ * (packages/app/src/data/remote/transport.ts: appView* vs pds*).
+ */
+
+#include "atproto/session_internal.h"
+
+#ifdef MURMUR_HAS_WOLFRAM
+
+/* How many messages one fetch asks for. The window holds MURMUR_MESSAGES_MAX;
+ * the lexicon allows up to 100. */
+#define MESSAGE_PAGE "50"
+
+typedef enum { ROUTE_PDS = 0, ROUTE_APPVIEW } route;
+
+/* One request on the agent's client. `params` for a query, `body` for a
+ * procedure. On WF_ERR_HTTP the response is kept so the caller can read the
+ * XRPC error name; the caller frees `resp` in every case. */
+static wf_status
+call(route where, const char *nsid, const wf_xrpc_param *params, size_t count,
+     const char *body, wf_response *resp)
+{
+   memset(resp, 0, sizeof(*resp));
+   wf_xrpc_client *client = wf_agent_get_xrpc_client(g_session.wf);
+   if (!client) {
+      return WF_ERR_STATE;
+   }
+   if (where == ROUTE_APPVIEW &&
+       wf_xrpc_client_set_proxy(client, MURMUR_COLIBRI_APPVIEW) != WF_OK) {
+      return WF_ERR_ALLOC;
+   }
+   const wf_status st = body ? wf_xrpc_procedure(client, nsid, body, resp)
+                             : wf_xrpc_query_params(client, nsid, params, count, resp);
+   if (where == ROUTE_APPVIEW) {
+      wf_xrpc_client_set_proxy(client, NULL);
+   }
+   if (st != WF_OK) {
+      MURMUR_LOGW("colibri: %s failed (%d, HTTP %ld)", nsid, (int) st, resp->status);
+   }
+   return st;
+}
+
+/* The XRPC error name of a failed response, or "" -- for deciding, never for
+ * the screen. */
+static void
+error_name(const wf_response *resp, char *out, size_t cap)
+{
+   out[0] = '\0';
+   char *name = NULL;
+   if (wf_xrpc_error(resp, &name, NULL) == WF_OK && name) {
+      snprintf(out, cap, "%s", name);
+   }
+   free(name);
+}
+
+/* Fail with a message: Colibri's own wording when it sent some, otherwise
+ * the shared classification. */
+static void
+fail(murmur_job_result *r, wf_status st, const wf_response *resp, murmur_job_kind kind)
+{
+   murmur_session_describe_failure(r, st, kind);
+   char *message = NULL;
+   if (resp && wf_xrpc_error(resp, NULL, &message) == WF_OK && message && message[0]) {
+      char hint[MURMUR_MESSAGE_MAX];
+      snprintf(hint, sizeof hint, "%s", r->message);
+      murmur_session_set_message(r, "Colibri said: %.100s\n%s", message, hint);
+   }
+   free(message);
+}
+
+static bool
+signed_in(murmur_job_result *r)
+{
+   if (!g_session.wf) {
+      murmur_session_set_message(r, "Sign in first.");
+      return false;
+   }
+   return true;
+}
+
+static void
+publish_after(void)
+{
+   /* A request can rotate the tokens (the agent refreshes inside it). */
+   murmur_session_publish();
+}
+
+/* --- Spaces --- */
+
+void
+murmur_session_run_spaces(const murmur_job_input *in, murmur_job_result *r,
+                          murmur_auth_state *state)
+{
+   (void) in;
+   (void) state;
+   if (!signed_in(r)) {
+      return;
+   }
+
+   wf_response resp;
+   const wf_status st = call(ROUTE_APPVIEW, MURMUR_NSID_LIST_COMMUNITIES, NULL, 0, NULL, &resp);
+   publish_after();
+   if (st != WF_OK) {
+      fail(r, st, &resp, MURMUR_JOB_SPACES);
+      wf_response_free(&resp);
+      return;
+   }
+
+   murmur_space_list *list = malloc(sizeof(*list));
+   if (!list) {
+      wf_response_free(&resp);
+      murmur_session_set_message(r, "Out of memory.");
+      return;
+   }
+   const bool parsed = murmur_colibri_parse_spaces(resp.body, resp.body_len, list);
+   wf_response_free(&resp);
+   if (!parsed) {
+      free(list);
+      murmur_session_set_message(r, "Colibri sent a Spaces list Murmur could not read.");
+      return;
+   }
+
+   SDL_LockMutex(g_session.lock);
+   g_session.spaces = *list;
+   char account[MURMUR_DID_MAX];
+   snprintf(account, sizeof account, "%s", g_session.did);
+   SDL_UnlockMutex(g_session.lock);
+
+   murmur_colibri_cache_save_spaces(account, list);
+   MURMUR_LOGI("colibri: %d Space(s)", list->count);
+   free(list);
+   r->ok = true;
+}
+
+/* --- Channels --- */
+
+void
+murmur_session_run_channels(const murmur_job_input *in, murmur_job_result *r,
+                            murmur_auth_state *state)
+{
+   (void) state;
+   if (!signed_in(r)) {
+      return;
+   }
+
+   const wf_xrpc_param params[] = { { "community", in->target } };
+   wf_response resp;
+   const wf_status st = call(ROUTE_APPVIEW, MURMUR_NSID_LIST_CHANNELS, params, 1, NULL, &resp);
+   publish_after();
+   if (st != WF_OK) {
+      fail(r, st, &resp, MURMUR_JOB_CHANNELS);
+      wf_response_free(&resp);
+      return;
+   }
+
+   murmur_channel_list *list = malloc(sizeof(*list));
+   if (!list) {
+      wf_response_free(&resp);
+      murmur_session_set_message(r, "Out of memory.");
+      return;
+   }
+   const bool parsed = murmur_colibri_parse_channels(resp.body, resp.body_len, in->target, list);
+   wf_response_free(&resp);
+   if (!parsed) {
+      free(list);
+      murmur_session_set_message(r, "Colibri sent a channel list Murmur could not read.");
+      return;
+   }
+
+   char account[MURMUR_DID_MAX];
+   SDL_LockMutex(g_session.lock);
+   /* Only replace what is on screen if it is still this Space. */
+   if (strcmp(g_session.channels.community, in->target) == 0) {
+      g_session.channels = *list;
+   }
+   snprintf(account, sizeof account, "%s", g_session.did);
+   SDL_UnlockMutex(g_session.lock);
+
+   murmur_colibri_cache_save_channels(account, list);
+   free(list);
+   r->ok = true;
+}
+
+/* --- Messages --- */
+
+/* Fetch the newest page of `channel` into the shared window and the cache.
+ * Shared by the messages job and the refresh after a send. */
+static bool
+fetch_messages(const char *channel, murmur_job_result *r)
+{
+   const wf_xrpc_param params[] = { { "channel", channel }, { "limit", MESSAGE_PAGE } };
+   wf_response resp;
+   const wf_status st = call(ROUTE_APPVIEW, MURMUR_NSID_LIST_MESSAGES, params, 2, NULL, &resp);
+   publish_after();
+   if (st != WF_OK) {
+      fail(r, st, &resp, MURMUR_JOB_MESSAGES);
+      wf_response_free(&resp);
+      return false;
+   }
+
+   murmur_message_list *list = malloc(sizeof(*list));
+   if (!list) {
+      wf_response_free(&resp);
+      murmur_session_set_message(r, "Out of memory.");
+      return false;
+   }
+   const bool parsed = murmur_colibri_parse_messages(resp.body, resp.body_len, channel,
+                                                     murmur_time_now(), list);
+   wf_response_free(&resp);
+   if (!parsed) {
+      free(list);
+      murmur_session_set_message(r, "Colibri sent messages Murmur could not read.");
+      return false;
+   }
+
+   char account[MURMUR_DID_MAX];
+   SDL_LockMutex(g_session.lock);
+   if (murmur_message_list_same_channel(&g_session.messages, channel)) {
+      g_session.messages = *list;
+   }
+   snprintf(account, sizeof account, "%s", g_session.did);
+   SDL_UnlockMutex(g_session.lock);
+
+   murmur_colibri_cache_save_messages(account, list);
+   free(list);
+   return true;
+}
+
+void
+murmur_session_run_messages(const murmur_job_input *in, murmur_job_result *r,
+                            murmur_auth_state *state)
+{
+   (void) state;
+   if (signed_in(r) && fetch_messages(in->target, r)) {
+      r->ok = true;
+   }
+}
+
+/* --- Sending --- */
+
+/* Ask the AppView where this account's space repos live. A failure leaves
+ * the mode UNKNOWN, which routes to the PDS, as Colibri's client does. */
+static void
+refresh_host_mode(void)
+{
+   wf_response resp;
+   const wf_status st = call(ROUTE_APPVIEW, MURMUR_NSID_POLYFILL_STATUS, NULL, 0, NULL, &resp);
+   g_session.host_mode = (st == WF_OK)
+                            ? murmur_colibri_parse_host_mode(resp.body, resp.body_len)
+                            : MURMUR_HOST_UNKNOWN;
+   g_session.host_mode_known = (st == WF_OK);
+   wf_response_free(&resp);
+   MURMUR_LOGI("colibri: space repos hosted by %s (mode %d)",
+               murmur_colibri_send_via_pds(g_session.host_mode) ? "the PDS" : "the AppView",
+               (int) g_session.host_mode);
+}
+
+static wf_status
+send_once(bool via_pds, const char *channel, const char *rkey, const char *text,
+          const char *created_at, wf_response *resp)
+{
+   char *body = murmur_colibri_send_body(via_pds, channel, g_session.did, rkey, text, created_at);
+   if (!body) {
+      memset(resp, 0, sizeof(*resp));
+      return WF_ERR_INVALID_ARG;
+   }
+   const wf_status st = via_pds
+      ? call(ROUTE_PDS, MURMUR_NSID_SPACE_CREATE, NULL, 0, body, resp)
+      : call(ROUTE_APPVIEW, MURMUR_NSID_POLYFILL_WRITES, NULL, 0, body, resp);
+   cJSON_free(body);
+   return st;
+}
+
+void
+murmur_session_run_send(const murmur_job_input *in, murmur_job_result *r,
+                        murmur_auth_state *state)
+{
+   (void) state;
+   if (!signed_in(r)) {
+      return;
+   }
+   if (!murmur_colibri_text_valid(in->text)) {
+      murmur_session_set_message(r, "Write something first.");
+      return;
+   }
+
+   /* The record key is minted here, once, so a retry on the other host writes
+    * the same record rather than a second copy. */
+   char rkey[WF_TID_LEN + 2];
+   char created_at[MURMUR_STAMP_MAX];
+   if (wf_tid_now(rkey) != WF_OK ||
+       wf_time_format_rfc3339(murmur_time_now(), created_at, sizeof created_at) != WF_OK) {
+      murmur_session_set_message(r, "The console's clock could not be read.");
+      return;
+   }
+
+   if (!g_session.host_mode_known) {
+      refresh_host_mode();
+   }
+   bool via_pds = murmur_colibri_send_via_pds(g_session.host_mode);
+
+   wf_response resp;
+   wf_status st = send_once(via_pds, in->target, rkey, in->text, created_at, &resp);
+
+   /* Wrong host: the mode changed under us (a migration finished, or the
+    * cached mode was stale). Colibri's client re-reads the mode and tries
+    * once more; so does Murmur, on the other host if the mode does not say. */
+   if (st == WF_ERR_HTTP) {
+      char name[64];
+      error_name(&resp, name, sizeof name);
+      if (murmur_colibri_host_mismatch(name, resp.status)) {
+         MURMUR_LOGW("colibri: send went to the wrong host (%s), retrying", name);
+         wf_response_free(&resp);
+         refresh_host_mode();
+         bool next = murmur_colibri_send_via_pds(g_session.host_mode);
+         if (next == via_pds) {
+            next = !via_pds;
+         }
+         via_pds = next;
+         st = send_once(via_pds, in->target, rkey, in->text, created_at, &resp);
+      }
+   }
+   publish_after();
+
+   if (st != WF_OK) {
+      fail(r, st, &resp, MURMUR_JOB_SEND);
+      wf_response_free(&resp);
+      return;
+   }
+   wf_response_free(&resp);
+   MURMUR_LOGI("colibri: message sent via %s", via_pds ? "the PDS" : "the AppView");
+
+   /* The send succeeded whatever the refresh does; a failed refresh only
+    * means the new message appears on the next one. */
+   r->ok = true;
+   murmur_job_result refresh;
+   memset(&refresh, 0, sizeof refresh);
+   if (!fetch_messages(in->target, &refresh)) {
+      murmur_session_set_message(r, "Sent. Press + to refresh.");
+   }
+}
+
+#endif /* MURMUR_HAS_WOLFRAM */
+
+/* --- the frame-loop side --- */
+
+const murmur_space_list *
+murmur_session_spaces(void)
+{
+   return &g_session.spaces;
+}
+
+const murmur_channel_list *
+murmur_session_channels(void)
+{
+   return &g_session.channels;
+}
+
+const murmur_message_list *
+murmur_session_messages(void)
+{
+   return &g_session.messages;
+}
+
+/* What the cache files are keyed on. Read on the UI thread, where the worker
+ * only ever replaces the string whole under the lock. */
+static void
+account_did(char *out, size_t cap)
+{
+   SDL_LockMutex(g_session.lock);
+   snprintf(out, cap, "%s", g_session.did);
+   SDL_UnlockMutex(g_session.lock);
+}
+
+static bool
+begin_target(murmur_job_kind kind, const char *target, const char *text)
+{
+   murmur_job_input in;
+   memset(&in, 0, sizeof in);
+   if (target) {
+      if (strlen(target) >= sizeof in.target) {
+         return false;
+      }
+      snprintf(in.target, sizeof in.target, "%s", target);
+   }
+   if (text) {
+      snprintf(in.text, sizeof in.text, "%s", text);
+   }
+   const bool ok = murmur_session_submit(kind, &in);
+   memset(&in, 0, sizeof in);
+   return ok;
+}
+
+bool
+murmur_session_begin_spaces(void)
+{
+   if (!g_session.initialised) {
+      return false;
+   }
+   char account[MURMUR_DID_MAX];
+   account_did(account, sizeof account);
+
+   SDL_LockMutex(g_session.lock);
+   if (g_session.spaces.count == 0 && account[0]) {
+      murmur_colibri_cache_load_spaces(account, &g_session.spaces);
+   }
+   SDL_UnlockMutex(g_session.lock);
+   return begin_target(MURMUR_JOB_SPACES, NULL, NULL);
+}
+
+bool
+murmur_session_begin_channels(const char *community_did)
+{
+   if (!g_session.initialised || !community_did || !community_did[0] ||
+       strlen(community_did) >= MURMUR_ACTOR_DID_MAX) {
+      return false;
+   }
+   char account[MURMUR_DID_MAX];
+   account_did(account, sizeof account);
+
+   SDL_LockMutex(g_session.lock);
+   if (strcmp(g_session.channels.community, community_did) != 0) {
+      if (!murmur_colibri_cache_load_channels(account, community_did, &g_session.channels)) {
+         murmur_channel_list_reset(&g_session.channels);
+         snprintf(g_session.channels.community, sizeof g_session.channels.community, "%s",
+                  community_did);
+      }
+   }
+   SDL_UnlockMutex(g_session.lock);
+   return begin_target(MURMUR_JOB_CHANNELS, community_did, NULL);
+}
+
+bool
+murmur_session_begin_messages(const char *channel)
+{
+   char canon[MURMUR_SPACE_REF_MAX];
+   if (!g_session.initialised || !channel ||
+       !murmur_colibri_canonical_space(channel, canon, sizeof canon) || !canon[0]) {
+      return false;
+   }
+   char account[MURMUR_DID_MAX];
+   account_did(account, sizeof account);
+
+   SDL_LockMutex(g_session.lock);
+   if (!murmur_message_list_same_channel(&g_session.messages, canon)) {
+      if (!murmur_colibri_cache_load_messages(account, canon, murmur_time_now(),
+                                              &g_session.messages)) {
+         murmur_message_list_reset(&g_session.messages);
+         snprintf(g_session.messages.channel, sizeof g_session.messages.channel, "%s", canon);
+      }
+   }
+   SDL_UnlockMutex(g_session.lock);
+   return begin_target(MURMUR_JOB_MESSAGES, canon, NULL);
+}
+
+bool
+murmur_session_begin_send(const char *channel, const char *text)
+{
+   char canon[MURMUR_SPACE_REF_MAX];
+   if (!g_session.initialised || !murmur_colibri_text_valid(text) || !channel ||
+       !murmur_colibri_canonical_space(channel, canon, sizeof canon) || !canon[0]) {
+      return false;
+   }
+   return begin_target(MURMUR_JOB_SEND, canon, text);
+}
