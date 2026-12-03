@@ -131,6 +131,8 @@ struct murmur_render {
    const murmur_metrics *m;
    /* See murmur_render_set_role(). */
    murmur_surface_role role;
+   /* See murmur_render_set_bottom_reserve(). */
+   int bottom_reserve;
 
    SDL_Window *window;
    SDL_Renderer *renderer;
@@ -222,6 +224,8 @@ font_size_for(const murmur_metrics *m, murmur_font_id id)
       case MURMUR_FONT_CAPTION: return m->font_caption;
       case MURMUR_FONT_ICON:
       case MURMUR_FONT_ICON_FILL: return m->font_caption + 2;
+      case MURMUR_FONT_ICON_MEDIUM: return m->font_heading;
+      case MURMUR_FONT_ICON_LARGE: return m->font_title + m->font_title / 2;
       case MURMUR_FONT_POST:
       case MURMUR_FONT_BODY:
       default:                  return m->font_body;
@@ -423,7 +427,8 @@ murmur_render_create(murmur_surface_id surface, const char *font_path, bool prev
    for (int i = 0; i < MURMUR_FONT_COUNT; i++) {
       char path[512];
       snprintf(path, sizeof path, "%s", font_path);
-      if (i == MURMUR_FONT_ICON || i == MURMUR_FONT_ICON_FILL) {
+      if (i == MURMUR_FONT_ICON || i == MURMUR_FONT_ICON_FILL || i == MURMUR_FONT_ICON_MEDIUM ||
+          i == MURMUR_FONT_ICON_LARGE) {
          const char *slash = strrchr(font_path, '/');
          snprintf(path, sizeof path, "%.*s%s", slash ? (int) (slash - font_path + 1) : 0,
                   font_path, i == MURMUR_FONT_ICON ? "icons.ttf" : "icons-fill.ttf");
@@ -732,6 +737,9 @@ murmur_render_begin(murmur_render *r)
    }
 
    r->clock++;
+   /* A reserve is per frame: the app sets it again before drawing a screen
+    * that has a status strip, so one cannot outlive the strip it was for. */
+   r->bottom_reserve = 0;
 
    /* A theme switch can happen while the app is running. The background
     * gradient and header band are baked from the palette, so rebuild them
@@ -917,7 +925,15 @@ murmur_content_bottom(murmur_render *r)
    /* The top of the footer strip, less a little air: the last row a screen may
     * draw without running under the prompts. Derived rather than a constant so
     * a taller pill cannot overlap content. */
-   return r->m->height - r->m->pad_edge / 2 - murmur_pill_height(r) - 4;
+   return r->m->height - r->m->pad_edge / 2 - murmur_pill_height(r) - 4 - r->bottom_reserve;
+}
+
+void
+murmur_render_set_bottom_reserve(murmur_render *r, int px)
+{
+   if (r) {
+      r->bottom_reserve = px > 0 ? px : 0;
+   }
 }
 
 int

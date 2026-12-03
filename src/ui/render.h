@@ -35,6 +35,8 @@ typedef enum {
    MURMUR_FONT_CAPTION,
    MURMUR_FONT_ICON,       /* Phosphor Regular subset (icons.ttf) */
    MURMUR_FONT_ICON_FILL,  /* Phosphor Fill subset (icons-fill.ttf) */
+   MURMUR_FONT_ICON_MEDIUM, /* the Fill subset at heading size, for a list badge */
+   MURMUR_FONT_ICON_LARGE, /* the Fill subset, larger than the title, for a hero tile */
    MURMUR_FONT_COUNT,
 } murmur_font_id;
 
@@ -152,6 +154,11 @@ void murmur_draw_pill(murmur_render *r, const char *key, const char *label, int 
 /* The last y a screen may draw to without running under the footer prompts.
  * Derived from the pill's own height, so a taller pill cannot overlap. */
 int murmur_content_bottom(murmur_render *r);
+
+/* Keep `px` above the footer free for this frame, so a strip the app draws
+ * there (the status notice) is not covered by a screen's last row. Cleared by
+ * murmur_render_begin(); murmur_content_bottom() already allows for it. */
+void murmur_render_set_bottom_reserve(murmur_render *r, int px);
 
 /*
  * Where a list of `count` rows should sit in `available` pixels of panel.
