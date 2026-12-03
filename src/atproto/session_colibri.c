@@ -176,6 +176,19 @@ murmur_session_run_channels(const murmur_job_input *in, murmur_job_result *r,
       return;
    }
 
+   /* Categories are a second call, as in Colibri's client. They only change
+    * the order and the headings, so a failure here keeps the flat list rather
+    * than failing the Space: it is logged, never shown as an error. */
+   const wf_status cst =
+      call(ROUTE_APPVIEW, MURMUR_NSID_LIST_CATEGORIES, params, 1, NULL, &resp);
+   publish_after();
+   if (cst != WF_OK) {
+      MURMUR_LOGW("colibri: categories unavailable (status %d), channels left flat", (int) cst);
+   } else if (!murmur_colibri_apply_categories(resp.body, resp.body_len, list)) {
+      MURMUR_LOGW("colibri: categories response unreadable, channels left flat");
+   }
+   wf_response_free(&resp);
+
    char account[MURMUR_DID_MAX];
    SDL_LockMutex(g_session.lock);
    /* Only replace what is on screen if it is still this Space. */
