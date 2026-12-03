@@ -92,11 +92,10 @@ murmur_session_run_login(const murmur_job_input *in, murmur_job_result *r, murmu
       SDL_UnlockMutex(g_session.lock);
    }
    if (status != WF_OK) {
-      /* Which host refused it is the first thing to know: a PDS that was not
-       * discovered falls back to the default service, which only knows its
-       * own accounts. Hosts are not secrets; the password is never logged. */
-      MURMUR_LOGW("session: login failed (%d) at %s", (int) status,
-                  pds ? pds : "the default service (no PDS discovered)");
+      /* Wolfram does not report the discovered PDS on a failed login, so name
+       * the entry service it started from; "signed in at" names the PDS on
+       * success. Hosts are not secrets; the password is never logged. */
+      MURMUR_LOGW("session: login failed (%d), entry service %s", (int) status, entry);
    }
    free(pds);
    if (status != WF_OK) {
