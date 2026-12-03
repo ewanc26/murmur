@@ -212,6 +212,9 @@ seed_cache(void)
       { 150, "did:plc:kestrel", "kestrel.example", "Kes", "Low tide is at half four so you've got a bit of time.", false, false },
       /* 50 seconds before the one above, by the same author: one run. */
       { 200, "did:plc:kestrel", "kestrel.example", "Kes", "They were still there ten minutes ago.", false, false },
+      /* A minute after the spoonbills, edited: a continuation that has to
+       * carry "(edited)" beside its text. */
+      { 360, "did:plc:heron", "heron.example", "Grey Heron Fan", "Correction: two spoonbills and a little egret, now that I have looked again through the scope.", true, false },
       { 420, "did:plc:heron", "heron.example", "Grey Heron Fan", "Spoonbills! Three of them on the far mudflat, feeding in a line. Photo attached, sorry it's a bit far.", true, true },
       { 1500, "did:plc:kestrel", "kestrel.example", "Kes", "Anyone been down to the reserve this week?", false, false },
       { 4000, ME_DID, ME_HANDLE, "Wren", "Kettle's on.", false, false },
@@ -319,16 +322,21 @@ walk(const char *prefix)
    settle(2);
    SHOT("draft");
    g_app->channel.draft[0] = '\0';
-   /* Older messages: Up four times, far enough back that yesterday's
-    * message and the day divider above this morning's run are on screen. */
-   for (int i = 0; i < 4; i++) {
+   /* Two back: the heron's run, whose second message was edited and carries
+    * the note beside its text. */
+   press(MURMUR_BTN_UP);
+   press(MURMUR_BTN_UP);
+   SHOT("channel-run");
+   /* Five back in all, far enough that the day divider above this morning's
+    * run is on screen. */
+   for (int i = 0; i < 3; i++) {
       press(MURMUR_BTN_UP);
    }
    SHOT("channel-scrolled");
 
    /* A failed send: the notice strip must sit above the footer without
     * covering the newest message. */
-   for (int i = 0; i < 4; i++) {
+   for (int i = 0; i < 5; i++) {
       press(MURMUR_BTN_DOWN);
    }
    snprintf(g_app->notice, sizeof g_app->notice, "%s",
