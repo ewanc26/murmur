@@ -1123,6 +1123,60 @@ test_colibri_messages(void)
 }
 
 static void
+test_colibri_grouping(void)
+{
+   begin("colibri message grouping");
+   /* 2026-12-03 12:00:00 UTC */
+   const int64_t noon = INT64_C(1796299200);
+   murmur_message a, b;
+   memset(&a, 0, sizeof a);
+   memset(&b, 0, sizeof b);
+   snprintf(a.author_did, sizeof a.author_did, "did:plc:kes");
+   snprintf(b.author_did, sizeof b.author_did, "did:plc:kes");
+
+   a.created = noon;
+   b.created = noon + 4 * 60 + 59;
+   CHECK(murmur_colibri_message_joins(&a, &b));
+   /* The window is exclusive, as Colibri's `>= windowMs` breaks the group. */
+   b.created = noon + 5 * 60;
+   CHECK(!murmur_colibri_message_joins(&a, &b));
+   b.created = noon + 60;
+   snprintf(b.author_did, sizeof b.author_did, "did:plc:wren");
+   CHECK(!murmur_colibri_message_joins(&a, &b));
+   snprintf(b.author_did, sizeof b.author_did, "did:plc:kes");
+
+   /* Two minutes apart across midnight is two days, not one group. */
+   const int64_t midnight = INT64_C(1796342400); /* 2026-12-04 00:00:00 UTC */
+   a.created = midnight - 60;
+   b.created = midnight + 60;
+   CHECK(!murmur_colibri_message_joins(&a, &b));
+   CHECK(murmur_colibri_new_day(&a, &b));
+
+   /* An unknown time never joins and never starts a day. */
+   a.created = 0;
+   b.created = noon;
+   CHECK(!murmur_colibri_message_joins(&a, &b));
+   CHECK(!murmur_colibri_new_day(&a, &b));
+   CHECK(!murmur_colibri_message_joins(NULL, &b));
+
+   a.created = noon;
+   b.created = noon + 3600;
+   CHECK(!murmur_colibri_new_day(&a, &b));
+
+   char label[32];
+   murmur_colibri_day_label(noon - 3600, noon, label, sizeof label);
+   CHECK_STR(label, "Today");
+   murmur_colibri_day_label(noon - 86400, noon, label, sizeof label);
+   CHECK_STR(label, "Yesterday");
+   murmur_colibri_day_label(noon - 2 * 86400, noon, label, sizeof label);
+   CHECK_STR(label, "1 December 2026");
+   murmur_colibri_day_label(INT64_C(951782400), noon, label, sizeof label);
+   CHECK_STR(label, "29 February 2000");
+   murmur_colibri_day_label(0, noon, label, sizeof label);
+   CHECK_STR(label, "");
+}
+
+static void
 test_colibri_routing(void)
 {
    begin("Colibri: write routing");
@@ -1309,6 +1363,7 @@ main(int argc, char **argv)
    test_colibri_spaces();
    test_colibri_channels();
    test_colibri_messages();
+   test_colibri_grouping();
    test_colibri_routing();
    test_colibri_canonical_space();
    test_colibri_send_body();

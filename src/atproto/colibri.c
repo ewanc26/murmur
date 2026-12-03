@@ -433,3 +433,73 @@ murmur_colibri_send_body(bool via_pds, const char *channel, const char *repo, co
    cJSON_Delete(root);
    return body;
 }
+
+/* --- grouping --- */
+
+/* Days since the epoch, rounding down for times before it. */
+static int64_t
+day_of(int64_t t)
+{
+   return t >= 0 ? t / 86400 : -((-t + 86399) / 86400);
+}
+
+bool
+murmur_colibri_message_joins(const murmur_message *prev, const murmur_message *cur)
+{
+   if (!prev || !cur || prev->created == 0 || cur->created == 0) {
+      return false;
+   }
+   if (strcmp(prev->author_did, cur->author_did) != 0) {
+      return false;
+   }
+   if (day_of(prev->created) != day_of(cur->created)) {
+      return false;
+   }
+   const int64_t gap = cur->created - prev->created;
+   return (gap < 0 ? -gap : gap) < MURMUR_MESSAGE_GROUP_SECONDS;
+}
+
+bool
+murmur_colibri_new_day(const murmur_message *prev, const murmur_message *cur)
+{
+   if (!prev || !cur || prev->created == 0 || cur->created == 0) {
+      return false;
+   }
+   return day_of(prev->created) != day_of(cur->created);
+}
+
+void
+murmur_colibri_day_label(int64_t when, int64_t now, char *out, size_t cap)
+{
+   if (!out || cap == 0) {
+      return;
+   }
+   out[0] = '\0';
+   if (when == 0) {
+      return;
+   }
+   const int64_t day = day_of(when);
+   if (now != 0 && day == day_of(now)) {
+      snprintf(out, cap, "Today");
+      return;
+   }
+   if (now != 0 && day == day_of(now) - 1) {
+      snprintf(out, cap, "Yesterday");
+      return;
+   }
+   /* Civil date from a day count (Howard Hinnant's days_from_civil, inverted). */
+   int64_t z = day + 719468;
+   const int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+   const int64_t doe = z - era * 146097;
+   const int64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+   const int64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+   const int64_t mp = (5 * doy + 2) / 153;
+   const int d = (int) (doy - (153 * mp + 2) / 5 + 1);
+   const int m = (int) (mp < 10 ? mp + 3 : mp - 9);
+   const long long y = (long long) (yoe + era * 400 + (m <= 2 ? 1 : 0));
+   static const char *const MONTHS[12] = {
+      "January", "February", "March", "April", "May", "June",
+      "July", "August", "September", "October", "November", "December",
+   };
+   snprintf(out, cap, "%d %s %lld", d, MONTHS[m - 1], y);
+}
