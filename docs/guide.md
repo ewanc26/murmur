@@ -72,6 +72,10 @@ The Space's channels, each with its topic. A opens a text channel; + refreshes. 
 
 The channel's recent messages, newest at the bottom. Each one shows who wrote it, their handle and how long ago. Your own messages have a pale bar down their left edge, so you can find them. A message that carries an attachment, a forward or a link preview says so instead of showing it.
 
+Messages from one person a few minutes apart are drawn as one run, with their name only on the first, as Colibri shows them. Where the day changes, a line says which day the messages below it are from (Today, Yesterday, or the date, in UTC).
+
+![Older messages: a run, and a day divider](mockups/channel-scrolled-tv.png)
+
 - **Up/Down**, or dragging, moves back through the messages Murmur holds and forward again.
 ![Writing a message: the keys on the GamePad](mockups/compose-drc.png)
 

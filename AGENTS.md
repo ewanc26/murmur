@@ -75,6 +75,8 @@ A status strip (the app's notice) reserves its height with `murmur_render_set_bo
 
 `app/channel_view.c` is modelled on Cobalt's `app/chat_thread.c`: messages are held oldest-first and drawn up from the bottom, `offset` counts messages skipped from the newest end, and the draft survives a failed send.
 
+Messages group as Colibri's client groups them (`packages/ui/src/utils/message-groups.ts`): `murmur_colibri_message_joins()` is true for the same author, the same UTC day and less than `MURMUR_MESSAGE_GROUP_SECONDS` (five minutes, exclusive) apart, and never when either time is 0. A joined card drops its name line and sits 2 px under the one before. `murmur_colibri_new_day()` puts a day divider between two cards, labelled by `murmur_colibri_day_label()`. `draw_messages` lays out bottom-up first and draws second, because the topmost card on screen must carry its name line even when it continues a run that has scrolled off the top; do not merge the passes. The GamePad as a remote (one line per message) never drops a name line. Days are UTC days, because the console's clock gives Murmur no time zone.
+
 ## 6. Colibri
 
 All XRPC, OAuth and crypto go through Wolfram. Colibri's lexicons (`social.colibri.beta.*`, from `colibri-social/api`, `packages/lexicons`) are not in Wolfram, so `src/atproto/colibri.h` names the NSIDs it uses and nothing else. Do not invent an NSID; take any new one from that repository and flag that Wolfram lacks it.
