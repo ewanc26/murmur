@@ -207,10 +207,16 @@ draw_messages(murmur_channel_view *view, const murmur_message_list *list, const 
 
       const bool mine = me && me[0] && strcmp(msg->author_did, me) == 0;
       SDL_Rect rect = { m->pad_edge, y, content_w, h };
-      /* The account's own messages are lifted slightly, so they can be found
-       * when scrolling back; selection is not drawn because nothing is
-       * selectable in v0.1. */
-      murmur_draw_tile(r, &rect, mine ? 0.35f : 0.0f);
+      /* The account's own messages carry a dim bar where a selected card has
+       * its amber one, so they can be found when scrolling back without
+       * looking selected; nothing is selectable in a channel in v0.1. */
+      murmur_draw_tile(r, &rect, 0.0f);
+      if (mine && !compact && rect.h > 2 * m->tile_radius) {
+         const int w = m->pad_tile / 3 > 3 ? m->pad_tile / 3 : 3;
+         const SDL_Rect bar = { rect.x + w, rect.y + m->tile_radius, w,
+                                rect.h - 2 * m->tile_radius };
+         murmur_fill_rounded_rect(r, &bar, w / 2, MURMUR_COLOUR_TEXT_DIM);
+      }
 
       /* Who and when, on one caption line: "Name  @handle", age on the right. */
       char who[MURMUR_NAME_MAX + MURMUR_ACTOR_HANDLE_MAX + 8];
