@@ -318,6 +318,15 @@ update_colibri_screen(murmur_app *app, const murmur_input *in)
                   murmur_app_set_notice(app, "", false);
                }
                break;
+            case MURMUR_CHANNEL_VIEW: {
+               const murmur_message_list *list = murmur_session_messages();
+               const int i = app->channel.view_index;
+               if (list && murmur_message_list_same_channel(list, app->channel.channel) &&
+                   i >= 0 && i < list->count) {
+                  murmur_imageview_open(&app->imageview, &list->items[i]);
+               }
+               break;
+            }
             case MURMUR_CHANNEL_STAY:
             default:
                break;
@@ -383,6 +392,16 @@ app_update_inner(murmur_app *app, const murmur_input *in)
     * while they are on screen. Holding the session lock across the whole
     * update is what makes that safe; it is never held across network I/O. */
    murmur_session_lock();
+
+   /* The viewer is drawn over everything, so it takes the frame first; it
+    * belongs to the channel screen and closes if that is left. */
+   if (app->imageview.open && app->screen != MURMUR_SCREEN_CHANNEL) {
+      murmur_imageview_close(&app->imageview);
+   }
+   if (murmur_imageview_update(&app->imageview, in)) {
+      murmur_session_unlock();
+      return;
+   }
 
    if (app->popup.open) {
       const int chosen = murmur_popup_update(&app->popup, in);
@@ -634,6 +653,7 @@ murmur_app_draw(murmur_app *app, murmur_render *r, murmur_surface_id surface)
    }
 
    murmur_popup_draw(&app->popup, r, surface);
+   murmur_imageview_draw(&app->imageview, r);
 
    murmur_session_unlock();
 }

@@ -1,6 +1,8 @@
 /* The diagnostics screen. */
 
 #include "app/app_internal.h"
+#include "net/http.h"
+#include "ui/imagecache.h"
 
 void
 murmur_app_draw_diagnostics(murmur_app *app, murmur_render *r, murmur_surface_id surface)
@@ -45,6 +47,8 @@ murmur_app_draw_diagnostics(murmur_app *app, murmur_render *r, murmur_surface_id
    ROW("Network", net != MURMUR_NET_UP, "%s (%s)", murmur_net_status_string(net),
        murmur_net_local_address());
    ROW("Trust store", !ca, "%s", ca ? ca : "MISSING - run `make cacert`");
+   ROW("Media", murmur_http_get_state() != MURMUR_HTTP_STATE_READY, "%s%s", murmur_http_reason(),
+       murmur_imagecache_supported() ? "" : " (no image decoder in this build)");
    ROW("Libraries", false, "%s / %s", app->sdl_version, app->curl_version);
    ROW("ATProto SDK", false, "%s", murmur_atproto_sdk_version());
    ROW("SDK status", false, "%s", murmur_atproto_status_string());

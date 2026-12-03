@@ -9,6 +9,8 @@ the GitHub release notes, so keep the `## [x.y.z] - date` headings exact.
 
 ### Added
 
+- Pictures in messages are shown as Colibri lays them out, and X or a tap opens them full size. Videos, recordings and other files show as a line with their name and size, and link previews and forwarded messages are shown too. Tried in Cemu, not yet on a console. ([#18](https://github.com/ewanc26/murmur/pull/18))
+
 - A Space's channels are shown under its categories, in Colibri's order, with each category's name above its channels. If the categories cannot be fetched, the channels are listed as before. Not yet tried on a console. ([#16](https://github.com/ewanc26/murmur/pull/16))
 
 - Messages one person sends a few minutes apart are shown as one run, with their name once, and a line marks where the day changes (Today, Yesterday, or the date), as in Colibri. ([#8](https://github.com/ewanc26/murmur/pull/8))
