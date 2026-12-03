@@ -233,6 +233,10 @@ murmur_colibri_cache_save_channels(const char *account, const murmur_channel_lis
       cJSON_AddStringToObject(o, "space", c->space);
       cJSON_AddStringToObject(o, "name", c->name);
       cJSON_AddStringToObject(o, "topic", c->topic);
+      /* The list is saved already in category order, so the names are all a
+       * reload needs; the key is kept so a refresh can place it again. */
+      cJSON_AddStringToObject(o, "category", c->category);
+      cJSON_AddStringToObject(o, "categoryKey", c->category_rkey);
       cJSON_AddBoolToObject(o, "text", c->text);
       cJSON_AddItemToArray(items, o);
    }
@@ -267,6 +271,9 @@ murmur_colibri_cache_load_channels(const char *account, const char *community,
       copy_str(c->space, sizeof c->space, str_of(o, "space"));
       copy_str(c->name, sizeof c->name, str_of(o, "name"));
       copy_str(c->topic, sizeof c->topic, str_of(o, "topic"));
+      /* Absent in a file from before categories: no category, flat as then. */
+      copy_str(c->category, sizeof c->category, str_of(o, "category"));
+      copy_str(c->category_rkey, sizeof c->category_rkey, str_of(o, "categoryKey"));
       c->text = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o, "text"));
    }
    cJSON_Delete(root);
