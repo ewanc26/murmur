@@ -148,7 +148,6 @@ struct murmur_render {
    SDL_Texture *band;
    int band_h;
    /* The theme generation the baked textures were built from. */
-   unsigned theme_generation;
    SDL_Texture *corner;
    int corner_radius;
 
@@ -448,7 +447,6 @@ murmur_render_create(murmur_surface_id surface, const char *font_path, bool prev
    open_fallback_fonts(r, font_path);
 
    r->gradient = build_gradient(r->renderer);
-   r->theme_generation = murmur_theme_generation();
    r->corner_radius = r->m->tile_radius;
    r->corner = build_corner(r->renderer, r->corner_radius);
 
@@ -664,21 +662,41 @@ murmur_draw_page_title_colour(murmur_render *r, const char *title, const char *n
 void
 murmur_draw_page_title(murmur_render *r, const char *title, const char *note)
 {
-   murmur_draw_page_title_colour(r, title, note,
-                                 (SDL_Color) { 0xFF, 0xFF, 0xFF, 0xFF });
+   murmur_draw_page_title_colour(r, title, note, MURMUR_COLOUR_TEXT_DIM);
 }
 
-/* One-pixel-wide ramp baked on first use, so the band is one draw call, not a
- * line per row (a GX2 draw each, on both screens, every frame). */
+/* Blend one flock pixel over the band's ramp. */
+static void
+plot_bird(uint32_t *px, int w, int h, int x, int y, SDL_Color c)
+{
+   if (x < 0 || y < 0 || x >= w || y >= h) {
+      return;
+   }
+   uint32_t *p = &px[y * w + x];
+   const unsigned a = c.a;
+   const unsigned br = (*p >> 16) & 0xFF, bg = (*p >> 8) & 0xFF, bb = *p & 0xFF;
+   const unsigned rr = (c.r * a + br * (255 - a)) / 255;
+   const unsigned gg = (c.g * a + bg * (255 - a)) / 255;
+   const unsigned b2 = (c.b * a + bb * (255 - a)) / 255;
+   *p = 0xFF000000u | (rr << 16) | (gg << 8) | b2;
+}
+
+/*
+ * The band: the dusk ramp with a murmuration across it, baked once per size so
+ * it stays one draw call a frame. The flock is a fixed pattern from a small
+ * LCG, not random, so every console and every mockup draws the same birds. Its
+ * shape is two lobes of a figure of eight with the birds thinning towards the
+ * edges, and it is faint: the title and the Back pill sit on top of it.
+ */
 static SDL_Texture *
-build_band(murmur_render *r, int h)
+build_band(murmur_render *r, int w, int h)
 {
    SDL_Texture *tex = SDL_CreateTexture(r->renderer, SDL_PIXELFORMAT_ARGB8888,
-                                        SDL_TEXTUREACCESS_STATIC, 1, h);
+                                        SDL_TEXTUREACCESS_STATIC, w, h);
    if (!tex) {
       return NULL;
    }
-   uint32_t *px = SDL_malloc(sizeof(uint32_t) * (size_t) h);
+   uint32_t *px = SDL_malloc(sizeof(uint32_t) * (size_t) w * (size_t) h);
    if (!px) {
       SDL_DestroyTexture(tex);
       return NULL;
@@ -688,14 +706,45 @@ build_band(murmur_render *r, int h)
       uint8_t rr = (uint8_t) (MURMUR_COLOUR_BAND_TOP.r + t * (MURMUR_COLOUR_BAND_BOTTOM.r - MURMUR_COLOUR_BAND_TOP.r));
       uint8_t gg = (uint8_t) (MURMUR_COLOUR_BAND_TOP.g + t * (MURMUR_COLOUR_BAND_BOTTOM.g - MURMUR_COLOUR_BAND_TOP.g));
       uint8_t bb = (uint8_t) (MURMUR_COLOUR_BAND_TOP.b + t * (MURMUR_COLOUR_BAND_BOTTOM.b - MURMUR_COLOUR_BAND_TOP.b));
-      px[y] = 0xFF000000u | ((uint32_t) rr << 16) | ((uint32_t) gg << 8) | bb;
+      const uint32_t row = 0xFF000000u | ((uint32_t) rr << 16) | ((uint32_t) gg << 8) | bb;
+      for (int x = 0; x < w; x++) {
+         px[y * w + x] = row;
+      }
    }
-   SDL_UpdateTexture(tex, NULL, px, (int) sizeof(uint32_t));
+
+   uint32_t seed = 0x5EEDB1D5u;
+   const float cx = (float) w * 0.64f, cy = (float) h * 0.5f;
+   const float ax = (float) w * 0.16f, ay = (float) h * 0.34f;
+   const int birds = w / 4;
+   for (int i = 0; i < birds; i++) {
+      seed = seed * 1664525u + 1013904223u;
+      const float t = (float) (seed >> 8) / (float) (1u << 24) * 6.2831853f;
+      seed = seed * 1664525u + 1013904223u;
+      const float spread = ((float) (seed >> 8) / (float) (1u << 24));
+      seed = seed * 1664525u + 1013904223u;
+      const float jitter = ((float) (seed >> 8) / (float) (1u << 24)) - 0.5f;
+      /* Figure of eight: x = sin t, y = sin t cos t, pulled in by spread so the
+       * flock is dense along its line and ragged at its edges. */
+      const float k = 0.55f + 0.45f * spread;
+      const int x = (int) (cx + ax * SDL_sinf(t) * k + jitter * (float) w * 0.03f);
+      const int y = (int) (cy + ay * 2.0f * SDL_sinf(t) * SDL_cosf(t) * k +
+                           jitter * (float) h * 0.25f);
+      SDL_Color c = MURMUR_COLOUR_HEADER_TEXT;
+      c.a = (Uint8) (40 + 40 * (1.0f - spread));
+      plot_bird(px, w, h, x, y, c);
+      plot_bird(px, w, h, x + 1, y, c);
+      if (spread < 0.5f) {
+         plot_bird(px, w, h, x, y + 1, c);
+      }
+   }
+
+   SDL_UpdateTexture(tex, NULL, px, (int) (sizeof(uint32_t) * (size_t) w));
    SDL_free(px);
+   SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE);
    return tex;
 }
 
-/* Miiverse-style blue header behind every screen's title and subtitle. */
+/* The dusk band behind every screen's title, with an amber horizon under it. */
 static void
 draw_header_band(murmur_render *r)
 {
@@ -706,18 +755,20 @@ draw_header_band(murmur_render *r)
    const int h = murmur_header_height(r) ? murmur_header_height(r) : m->pad_edge * 3;
    if (!r->band || r->band_h != h) {
       if (r->band) SDL_DestroyTexture(r->band);
-      r->band = build_band(r, h);
+      r->band = build_band(r, m->width, h);
       r->band_h = h;
    }
    if (r->band) {
       SDL_Rect dst = { 0, 0, m->width, h };
       SDL_RenderCopy(r->renderer, r->band, NULL, &dst);
    }
-   SDL_Color edge = { 0x2F, 0x6D, 0x0B, 0xFF };
-   set_draw_colour(r, edge);
+   SDL_Color horizon = MURMUR_COLOUR_ACCENT;
+   horizon.a = 0xC0;
+   set_draw_colour(r, horizon);
    SDL_RenderDrawLine(r->renderer, 0, h, m->width, h);
-   SDL_Color shade = { 0x00, 0x00, 0x00, 0x14 };
-   set_draw_colour(r, shade);
+   SDL_Color glow = MURMUR_COLOUR_ACCENT;
+   glow.a = 0x30;
+   set_draw_colour(r, glow);
    SDL_RenderDrawLine(r->renderer, 0, h + 1, m->width, h + 1);
 }
 
@@ -740,23 +791,6 @@ murmur_render_begin(murmur_render *r)
    /* A reserve is per frame: the app sets it again before drawing a screen
     * that has a status strip, so one cannot outlive the strip it was for. */
    r->bottom_reserve = 0;
-
-   /* A theme switch can happen while the app is running. The background
-    * gradient and header band are baked from the palette, so rebuild them
-    * before the next frame instead of showing the old colours underneath the
-    * newly themed text and tiles. */
-   if (r->theme_generation != murmur_theme_generation()) {
-      if (r->gradient) {
-         SDL_DestroyTexture(r->gradient);
-      }
-      r->gradient = build_gradient(r->renderer);
-      if (r->band) {
-         SDL_DestroyTexture(r->band);
-         r->band = NULL;
-         r->band_h = 0;
-      }
-      r->theme_generation = murmur_theme_generation();
-   }
 
    if (!r->layout_only) {
       if (r->gradient) {
@@ -1305,22 +1339,6 @@ murmur_fill_rounded_rect(murmur_render *r, const SDL_Rect *rect, int radius,
    }
 }
 
-/* `top` composited over `bottom` when `bottom` is opaque, so a translucent
- * overlay on a known solid can be drawn as a solid of its own. */
-static SDL_Color
-blend_over(SDL_Color top, SDL_Color bottom)
-{
-   const int a = top.a;
-   const int ia = 255 - a;
-   SDL_Color out = {
-      (Uint8) ((top.r * a + bottom.r * ia + 127) / 255),
-      (Uint8) ((top.g * a + bottom.g * ia + 127) / 255),
-      (Uint8) ((top.b * a + bottom.b * ia + 127) / 255),
-      0xFF,
-   };
-   return out;
-}
-
 /*
  * The border of a rounded rect: the bands and corner tiles a fill would draw,
  * with the middle left out. `rect` is the outside edge and `thickness` how far
@@ -1450,21 +1468,21 @@ murmur_draw_tile(murmur_render *r, const SDL_Rect *rect, float focus)
 
    /* Drop shadow: a single offset rounded rect rather than a real blur. At
     * these sizes the difference is not visible on a TV and it costs one draw. */
-   /* Focus tints the shadow with the accent, as Miiverse does for a post you
-    * have given a Yeah, rather than only darkening it. */
-   const SDL_Color ink = { 0x30, 0x40, 0x50, 0xFF };
+   /* Focus warms the shadow towards the accent, so a selected card glows a
+    * little on the dusk ground rather than only sitting higher. */
+   const SDL_Color ink = { 0x06, 0x04, 0x12, 0xFF };
    const SDL_Color acc = MURMUR_COLOUR_ACCENT;
    SDL_Color shadow = {
       (Uint8) (ink.r + (acc.r - ink.r) * focus),
       (Uint8) (ink.g + (acc.g - ink.g) * focus),
       (Uint8) (ink.b + (acc.b - ink.b) * focus),
-      (Uint8) (26 + 44 * focus),
+      (Uint8) (90 + 40 * focus),
    };
    SDL_Rect shadow_rect = { rect->x + 2, rect->y + 3 + (int) (2 * focus),
                             rect->w, rect->h };
 
-   /* Focused tiles lift slightly and brighten — the Wii U menu's tactile feel
-    * (AGENTS.md §5) comes mostly from this rather than from any animation. */
+   /* Focused tiles lift slightly; the feel of a press comes mostly from this
+    * rather than from any animation. */
    SDL_Rect body = *rect;
    body.y -= (int) (2.0f * focus);
 
@@ -1481,25 +1499,27 @@ murmur_draw_tile(murmur_render *r, const SDL_Rect *rect, float focus)
       fill_rounded_ring(r, &ring, radius + 2, 2, edge);
    }
 
-   SDL_Color base = focus > 0.0f ? MURMUR_COLOUR_TILE : MURMUR_COLOUR_TILE;
-   murmur_fill_rounded_rect(r, &body, radius, base);
+   murmur_fill_rounded_rect(r, &body, radius, MURMUR_COLOUR_TILE);
 
-   /* Top sheen: a translucent band across the upper third, giving the glassy
-    * highlight the flat-card look lacks. It lies wholly within the opaque body,
-    * so it is composited with it first and drawn as one solid rounded rect;
-    * where the result is the body's own colour — a white gloss on a white tile,
-    * which is what the theme sets — there is nothing to draw and it is skipped
-    * rather than blended across the card's top third every frame. */
-   SDL_Rect sheen = { body.x + radius / 2, body.y + 1,
-                      body.w - radius, body.h / 3 };
-   if (sheen.w > 0 && sheen.h > 0) {
-      SDL_Color gloss = { 0xFF, 0xFF, 0xFF, (Uint8) (60 + 40 * focus) };
-      const SDL_Color lit = blend_over(gloss, base);
-      if (lit.r != base.r || lit.g != base.g || lit.b != base.b) {
-         murmur_fill_rounded_rect(r, &sheen, radius / 2, lit);
-      }
+   /* Murmur's cards are flat, not glassy: one hairline of the edge colour
+    * along the top, inside the corners, is all the light they catch. */
+   if (body.w > 2 * radius) {
+      set_draw_colour(r, MURMUR_COLOUR_TILE_EDGE);
+      SDL_RenderDrawLine(r->renderer, body.x + radius, body.y, body.x + body.w - radius - 1,
+                         body.y);
    }
 
+   /* The perch: a short amber bar on the focused card's left edge, so the
+    * selection reads from across the room even where the ring is thin. Only
+    * on cards wide enough to have a left edge with room beside the text: on a
+    * keyboard key it would crowd the letter. */
+   if (focus > 0.0f && body.h > 2 * radius && body.w >= r->m->width / 4) {
+      SDL_Color perch = MURMUR_COLOUR_ACCENT;
+      perch.a = (Uint8) (255 * focus);
+      const int w = r->m->pad_tile / 3 > 3 ? r->m->pad_tile / 3 : 3;
+      const SDL_Rect bar = { body.x + w, body.y + radius, w, body.h - 2 * radius };
+      murmur_fill_rounded_rect(r, &bar, w / 2, perch);
+   }
 }
 
 SDL_Rect
