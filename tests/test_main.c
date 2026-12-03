@@ -24,6 +24,7 @@
 #include "util/clock.h"
 #include "util/entropy.h"
 #include "util/entropy_gather.h"
+#include "util/paths.h"
 #include "util/rng.h"
 
 #include <cJSON.h>
@@ -1149,13 +1150,14 @@ static void
 test_colibri_messages(void)
 {
    begin("Colibri: listMessages");
-   murmur_message_list list;
+   static murmur_message_list list;
    /* Served newest first. */
    const char *json =
       "{\"messages\":["
       "{\"uri\":\"u2\",\"rkey\":\"r2\",\"createdAt\":\"2026-12-03T10:00:00.000Z\",\"text\":\"second\","
       "\"author\":{\"did\":\"did:plc:x\",\"handle\":\"x.test\",\"displayName\":\"Ex\"},"
-      "\"updatedAt\":\"2026-12-03T10:01:00.000Z\",\"attachments\":[{}]},"
+      "\"updatedAt\":\"2026-12-03T10:01:00.000Z\","
+      "\"attachments\":[{\"url\":\"https://a.test/f\",\"mimeType\":\"text/plain\"}]},"
       "{\"uri\":\"u0\",\"createdAt\":\"2026-12-03T09:00:00.000Z\",\"text\":\"no author\"},"
       "{\"uri\":\"u1\",\"createdAt\":\"2026-12-03T09:00:00.000Z\",\"text\":\"first\","
       "\"author\":{\"did\":\"did:plc:y\"}}]}";
@@ -1173,6 +1175,117 @@ test_colibri_messages(void)
    CHECK(list.items[0].age[0] != '\0');
    CHECK(murmur_message_list_same_channel(&list, CH_CANON));
    CHECK(!murmur_message_list_same_channel(&list, CH_CANON "x"));
+}
+
+#define MEDIA_URL(cid, variant) \
+   "https://api.colibri.test/xrpc/social.colibri.beta.blob.get?did=did%3Aplc%3Aa&cid=" cid \
+   "&space=at%3Aspace%2Fx" variant "&viewer=did%3Aplc%3Ame&exp=1796300100&sig=abc"
+
+static void
+test_colibri_media(void)
+{
+   begin("Colibri: media");
+   CHECK(murmur_colibri_media_kind("image/webp") == MURMUR_MEDIA_IMAGE);
+   CHECK(murmur_colibri_media_kind("IMAGE/GIF") == MURMUR_MEDIA_GIF);
+   CHECK(murmur_colibri_media_kind("video/mp4") == MURMUR_MEDIA_VIDEO);
+   CHECK(murmur_colibri_media_kind("audio/ogg") == MURMUR_MEDIA_AUDIO);
+   CHECK(murmur_colibri_media_kind("application/pdf") == MURMUR_MEDIA_FILE);
+   CHECK(murmur_colibri_media_kind(NULL) == MURMUR_MEDIA_FILE);
+
+   char out[MURMUR_MEDIA_URL_MAX];
+   CHECK(murmur_colibri_media_key(MEDIA_URL("bafyA", ""), out, sizeof out));
+   CHECK_STR(out, "did%3Aplc%3Aa bafyA");
+   /* Re-signed later, the same blob is the same key. */
+   char again[MURMUR_MEDIA_KEY_MAX];
+   CHECK(murmur_colibri_media_key(MEDIA_URL("bafyA", "&variant=timeline"), again, sizeof again));
+   CHECK_STR(again, out);
+   CHECK(!murmur_colibri_media_key("https://x.test/a.png", out, sizeof out));
+   CHECK(!murmur_colibri_media_key(MEDIA_URL("bafyA", ""), out, 8));
+
+   CHECK(murmur_colibri_media_variant(MEDIA_URL("c", "&variant=timeline"), "thumbnail", out,
+                                      sizeof out));
+   CHECK_STR(out, MEDIA_URL("c", "&variant=thumbnail"));
+   CHECK(murmur_colibri_media_variant("https://x.test/b?did=d&cid=c#f", "thumbnail", out,
+                                      sizeof out));
+   CHECK_STR(out, "https://x.test/b?did=d&cid=c&variant=thumbnail#f");
+   CHECK(!murmur_colibri_media_variant("https://x.test/b", "thumbnail", out, sizeof out));
+   CHECK(!murmur_colibri_media_variant(MEDIA_URL("c", ""), "thumbnail", out, 16));
+
+   CHECK(murmur_colibri_media_expiry(MEDIA_URL("c", "")) == 1796300100);
+   CHECK(murmur_colibri_media_expiry("https://x.test/b?exp=12x") == 0);
+   CHECK(murmur_colibri_media_expiry("https://x.test/b") == 0);
+
+   static murmur_message_list list;
+   const char *json =
+      "{\"messages\":["
+      "{\"uri\":\"u3\",\"createdAt\":\"2026-12-03T10:00:00.000Z\",\"text\":\"\","
+      "\"author\":{\"did\":\"did:plc:x\"},"
+      "\"forward\":{\"sourceName\":\"general\",\"text\":\"copied\",\"createdAt\":\"2026-12-02T10:00:00.000Z\","
+      "\"attachments\":[{\"url\":\"" MEDIA_URL("f1", "") "\",\"mimeType\":\"image/png\"}],"
+      "\"embeds\":[{\"uri\":\"https://fwd.test/x\",\"title\":\"From the forward\"}]}},"
+      "{\"uri\":\"u2\",\"createdAt\":\"2026-12-03T09:00:00.000Z\",\"text\":\"look\","
+      "\"author\":{\"did\":\"did:plc:x\"},"
+      "\"suppressedEmbeds\":[\"https://hidden.test/\"],"
+      "\"embeds\":[{\"uri\":\"https://hidden.test/\",\"title\":\"Hidden\"},"
+      "{\"uri\":\"https://news.test/a?b\",\"title\":\"News\",\"description\":\"About it\","
+      "\"image\":{\"url\":\"https://api.colibri.test/img?u=1&sig=s\",\"width\":1200,\"height\":630}}],"
+      "\"attachments\":["
+      "{\"url\":\"" MEDIA_URL("a1", "") "\",\"previewUrl\":\"" MEDIA_URL("a1", "&variant=timeline") "\","
+      "\"mimeType\":\"image/jpeg\",\"name\":\"cat.jpg\",\"size\":2048,\"width\":800,\"height\":600,"
+      "\"alt\":\"A cat\",\"spoiler\":true},"
+      "{\"mimeType\":\"image/png\"},"
+      "{\"url\":\"" MEDIA_URL("a2", "") "\",\"mimeType\":\"video/mp4\",\"width\":0,\"height\":5},"
+      "{\"url\":\"" MEDIA_URL("a3", "") "\",\"mimeType\":\"image/gif\"},"
+      "{\"url\":\"" MEDIA_URL("a4", "") "\",\"mimeType\":\"audio/ogg\"},"
+      "{\"url\":\"" MEDIA_URL("a5", "") "\",\"mimeType\":\"application/pdf\",\"name\":\"spec.pdf\"}]},"
+      "{\"uri\":\"u1\",\"createdAt\":\"2026-12-03T08:00:00.000Z\",\"text\":\"plain\","
+      "\"author\":{\"did\":\"did:plc:x\"},\"embeds\":[{\"uri\":\"https://all.test/\"}],"
+      "\"labels\":[{\"val\":\"embeds-suppressed\"}]}]}";
+   CHECK(murmur_colibri_parse_messages(json, strlen(json), CH_CANON, 1796292000, &list));
+   CHECK(list.count == 3);
+
+   const murmur_message *plain = &list.items[0];
+   CHECK(!plain->has_embed); /* an unscoped embeds-suppressed label withholds every preview */
+   CHECK(!plain->has_extra);
+
+   const murmur_message *m = &list.items[1];
+   /* One without a url is skipped; five kept would be one over the cap. */
+   CHECK(m->attachment_total == 5);
+   CHECK(m->attachment_count == MURMUR_ATTACHMENTS_MAX);
+   const murmur_attachment *a = &m->attachments[0];
+   CHECK(a->kind == MURMUR_MEDIA_IMAGE);
+   CHECK_STR(a->url, MEDIA_URL("a1", ""));
+   CHECK_STR(a->preview, MEDIA_URL("a1", "&variant=timeline"));
+   CHECK_STR(a->key, "did%3Aplc%3Aa a1");
+   CHECK_STR(a->name, "cat.jpg");
+   CHECK_STR(a->mime, "image/jpeg");
+   CHECK(a->size == 2048 && a->width == 800 && a->height == 600);
+   CHECK(a->spoiler);
+   CHECK_STR(a->alt, "A cat");
+   /* Half a size is no size. */
+   CHECK(m->attachments[1].kind == MURMUR_MEDIA_VIDEO);
+   CHECK(m->attachments[1].width == 0 && m->attachments[1].height == 0);
+   CHECK(m->attachments[1].preview[0] == '\0');
+   CHECK(m->attachments[2].kind == MURMUR_MEDIA_GIF);
+   CHECK(m->attachments[3].kind == MURMUR_MEDIA_AUDIO);
+   /* The author's suppressed link is passed over for the next. */
+   CHECK(m->has_embed);
+   CHECK_STR(m->embed.uri, "https://news.test/a?b");
+   CHECK_STR(m->embed.title, "News");
+   CHECK_STR(m->embed.site, "news.test");
+   CHECK_STR(m->embed.description, "About it");
+   CHECK_STR(m->embed.image, "https://api.colibri.test/img?u=1&sig=s");
+   CHECK(m->embed.image_width == 1200 && m->embed.image_height == 630);
+   CHECK(m->has_extra);
+
+   const murmur_message *f = &list.items[2];
+   CHECK(f->forwarded);
+   CHECK_STR(f->forward_source, "general");
+   CHECK_STR(f->forward_text, "copied");
+   CHECK(f->attachment_count == 1);
+   CHECK_STR(f->attachments[0].key, "did%3Aplc%3Aa f1");
+   CHECK(f->has_embed);
+   CHECK_STR(f->embed.title, "From the forward");
 }
 
 static void
@@ -1362,7 +1475,7 @@ test_colibri_cache(void)
    CHECK_STR(ch_in.items[0].category_rkey, "talk");
    CHECK(!murmur_colibri_cache_load_channels("did:plc:me", "did:plc:b", &ch_in));
 
-   murmur_message_list msgs, msgs_in;
+   static murmur_message_list msgs, msgs_in;
    const char *json =
       "{\"messages\":[{\"uri\":\"u1\",\"createdAt\":\"2026-12-03T09:00:00.000Z\",\"text\":\"hi\","
       "\"author\":{\"did\":\"did:plc:y\",\"handle\":\"y.test\"}}]}";
@@ -1421,6 +1534,7 @@ main(int argc, char **argv)
    test_colibri_channels();
    test_colibri_categories();
    test_colibri_messages();
+   test_colibri_media();
    test_colibri_grouping();
    test_colibri_routing();
    test_colibri_canonical_space();

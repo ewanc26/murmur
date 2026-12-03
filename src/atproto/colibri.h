@@ -110,6 +110,79 @@ typedef struct {
    int count;
 } murmur_channel_list;
 
+/* --- Media (attachmentView, linkEmbed, forwardView) ---
+ *
+ * Shapes from Colibri's lexicons (social.colibri.beta.channel.defs and
+ * embed.defs in colibri-social/api) and sorted as the client's
+ * splitAttachments does (packages/app/src/data/adapters/attachments.ts).
+ *
+ * Every url here is a link the AppView signed for this viewer (viewer, exp and
+ * sig in its query, good for about an hour), which is why an image can be
+ * fetched without the session's bearer token. They are capabilities: never
+ * written to the SD card cache and never logged whole.
+ */
+
+/* A signed blob link: AppView origin, did, cid, a URL-encoded space, viewer,
+ * exp and sig. About 600 bytes in practice. */
+#define MURMUR_MEDIA_URL_MAX   1024
+/* "<did> <cid>": what an attachment is, whatever link it was served under.
+ * Colibri re-signs in 15-minute buckets, so the url changes and this does not. */
+#define MURMUR_MEDIA_KEY_MAX   (MURMUR_ACTOR_DID_MAX + 128)
+#define MURMUR_MEDIA_NAME_MAX  128
+#define MURMUR_MEDIA_MIME_MAX  64
+#define MURMUR_MEDIA_ALT_MAX   512
+/* Attachments kept per message. Colibri's grid shows up to ten; a television
+ * card shows four and "+N" for the rest (attachment_total). */
+#define MURMUR_ATTACHMENTS_MAX 4
+#define MURMUR_EMBED_TEXT_MAX  256
+#define MURMUR_FORWARD_TEXT_MAX 1024
+
+typedef enum {
+   MURMUR_MEDIA_IMAGE = 0,
+   MURMUR_MEDIA_GIF,   /* drawn still, first frame, with a GIF pill */
+   MURMUR_MEDIA_VIDEO, /* no decoder: a chip */
+   MURMUR_MEDIA_AUDIO, /* a chip */
+   MURMUR_MEDIA_FILE,  /* a chip */
+} murmur_media_kind;
+
+typedef struct {
+   murmur_media_kind kind;
+   char url[MURMUR_MEDIA_URL_MAX];     /* full size; empty once loaded from the cache */
+   char preview[MURMUR_MEDIA_URL_MAX]; /* inline rendition; empty when there is none */
+   char key[MURMUR_MEDIA_KEY_MAX];     /* "<did> <cid>"; empty when the url had neither */
+   char name[MURMUR_MEDIA_NAME_MAX];
+   char mime[MURMUR_MEDIA_MIME_MAX];
+   int64_t size;                       /* bytes, 0 when not given */
+   int width, height;                  /* intrinsic, 0 when not given */
+   bool spoiler;
+   char alt[MURMUR_MEDIA_ALT_MAX];
+} murmur_attachment;
+
+typedef struct {
+   char uri[MURMUR_URI_MAX];
+   char title[MURMUR_EMBED_TEXT_MAX];
+   char site[MURMUR_NAME_MAX];        /* siteName, else the host */
+   char description[MURMUR_EMBED_TEXT_MAX];
+   char image[MURMUR_MEDIA_URL_MAX];  /* signed proxy link; empty when none */
+   int image_width, image_height;
+} murmur_link_embed;
+
+/* What a media item is, from its MIME type, as the client's mediaKindOf and
+ * splitAttachments decide it. */
+murmur_media_kind murmur_colibri_media_kind(const char *mime);
+
+/* The "<did> <cid>" of a signed blob link, or false when the link carries
+ * neither (an embed proxy link, say). */
+bool murmur_colibri_media_key(const char *url, char *out, size_t cap);
+
+/* The link with its variant set to `variant` ("thumbnail", "timeline"), or
+ * false when it does not fit. The AppView's signature covers did, cid, space,
+ * viewer and exp but not the variant, so a signed link stays valid. */
+bool murmur_colibri_media_variant(const char *url, const char *variant, char *out, size_t cap);
+
+/* The link's exp (unix seconds), or 0 when it has none. */
+int64_t murmur_colibri_media_expiry(const char *url);
+
 /* --- Messages (messageView) --- */
 
 typedef struct {
@@ -123,8 +196,23 @@ typedef struct {
    int64_t created;                    /* epoch seconds, 0 when unparseable */
    char age[MURMUR_AGE_MAX];           /* "5m", formatted at flatten time */
    bool edited;
-   /* The message carried something Murmur does not draw (attachments, a
-    * forward, link previews). Shown as a marker, never guessed at. */
+
+   /* Files, the forward's after the message's own, in the order sent. */
+   murmur_attachment attachments[MURMUR_ATTACHMENTS_MAX];
+   int attachment_count;               /* kept */
+   int attachment_total;               /* sent; more than kept means "+N" */
+
+   /* The first link preview the author and moderators left showing. */
+   murmur_link_embed embed;
+   bool has_embed;
+
+   /* A forward: where it came from (empty when the AppView does not know)
+    * and the frozen copy of its text. */
+   bool forwarded;
+   char forward_source[MURMUR_NAME_MAX];
+   char forward_text[MURMUR_FORWARD_TEXT_MAX];
+
+   /* Any of the above: drawn as a one-line marker where media is not. */
    bool has_extra;
 } murmur_message;
 
