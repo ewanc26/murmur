@@ -34,7 +34,7 @@ extern "C" {
 #endif
 
 /* Bumped when the file shape changes; an older file is a miss. */
-#define MURMUR_COLIBRI_CACHE_VERSION 1
+#define MURMUR_COLIBRI_CACHE_VERSION 2 /* 2: media without its links */
 
 bool murmur_colibri_cache_save_spaces(const char *account, const murmur_space_list *list);
 bool murmur_colibri_cache_load_spaces(const char *account, murmur_space_list *out);

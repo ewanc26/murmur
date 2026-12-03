@@ -282,6 +282,106 @@ murmur_colibri_cache_load_channels(const char *account, const char *community,
 
 /* --- Messages --- */
 
+/* A message's media without its links. The AppView's links are signed for
+ * this viewer and expire within the hour, so a cached one is a credential
+ * that would be dead by the next launch; what is kept is what to lay out
+ * (kind, size, name, alt) until the fetch brings fresh links. */
+static bool
+add_media(cJSON *o, const murmur_message *m)
+{
+   if (m->attachment_total > 0) {
+      cJSON *list = cJSON_AddArrayToObject(o, "attachments");
+      if (!list) {
+         return false;
+      }
+      cJSON_AddNumberToObject(o, "attachmentTotal", m->attachment_total);
+      for (int i = 0; i < m->attachment_count; i++) {
+         const murmur_attachment *a = &m->attachments[i];
+         cJSON *e = cJSON_CreateObject();
+         if (!e) {
+            return false;
+         }
+         cJSON_AddNumberToObject(e, "kind", (double) a->kind);
+         cJSON_AddStringToObject(e, "key", a->key);
+         cJSON_AddStringToObject(e, "name", a->name);
+         cJSON_AddStringToObject(e, "mime", a->mime);
+         cJSON_AddNumberToObject(e, "size", (double) a->size);
+         cJSON_AddNumberToObject(e, "w", a->width);
+         cJSON_AddNumberToObject(e, "h", a->height);
+         cJSON_AddBoolToObject(e, "spoiler", a->spoiler);
+         cJSON_AddStringToObject(e, "alt", a->alt);
+         cJSON_AddItemToArray(list, e);
+      }
+   }
+   if (m->has_embed) {
+      cJSON *e = cJSON_AddObjectToObject(o, "embed");
+      if (!e) {
+         return false;
+      }
+      cJSON_AddStringToObject(e, "uri", m->embed.uri);
+      cJSON_AddStringToObject(e, "title", m->embed.title);
+      cJSON_AddStringToObject(e, "site", m->embed.site);
+      cJSON_AddStringToObject(e, "description", m->embed.description);
+   }
+   if (m->forwarded) {
+      cJSON *f = cJSON_AddObjectToObject(o, "forward");
+      if (!f) {
+         return false;
+      }
+      cJSON_AddStringToObject(f, "source", m->forward_source);
+      cJSON_AddStringToObject(f, "text", m->forward_text);
+   }
+   return true;
+}
+
+static int
+num_of(const cJSON *o, const char *name, int lo, int hi)
+{
+   const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, name);
+   if (!cJSON_IsNumber(v) || v->valuedouble < lo || v->valuedouble > hi) {
+      return lo;
+   }
+   return (int) v->valuedouble;
+}
+
+static void
+read_media(const cJSON *o, murmur_message *m)
+{
+   const cJSON *e;
+   cJSON_ArrayForEach(e, cJSON_GetObjectItemCaseSensitive(o, "attachments")) {
+      if (m->attachment_count >= MURMUR_ATTACHMENTS_MAX || !cJSON_IsObject(e)) {
+         break;
+      }
+      murmur_attachment *a = &m->attachments[m->attachment_count++];
+      a->kind = (murmur_media_kind) num_of(e, "kind", MURMUR_MEDIA_IMAGE, MURMUR_MEDIA_FILE);
+      copy_str(a->key, sizeof a->key, str_of(e, "key"));
+      copy_str(a->name, sizeof a->name, str_of(e, "name"));
+      copy_str(a->mime, sizeof a->mime, str_of(e, "mime"));
+      const cJSON *size = cJSON_GetObjectItemCaseSensitive(e, "size");
+      a->size = cJSON_IsNumber(size) && size->valuedouble > 0 ? (int64_t) size->valuedouble : 0;
+      a->width = num_of(e, "w", 0, 100000);
+      a->height = num_of(e, "h", 0, 100000);
+      a->spoiler = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(e, "spoiler"));
+      copy_str(a->alt, sizeof a->alt, str_of(e, "alt"));
+   }
+   m->attachment_total = num_of(o, "attachmentTotal", m->attachment_count, 10000);
+   const cJSON *embed = cJSON_GetObjectItemCaseSensitive(o, "embed");
+   if (cJSON_IsObject(embed) && str_of(embed, "uri")[0]) {
+      m->has_embed = true;
+      copy_str(m->embed.uri, sizeof m->embed.uri, str_of(embed, "uri"));
+      copy_str(m->embed.title, sizeof m->embed.title, str_of(embed, "title"));
+      copy_str(m->embed.site, sizeof m->embed.site, str_of(embed, "site"));
+      copy_str(m->embed.description, sizeof m->embed.description, str_of(embed, "description"));
+   }
+   const cJSON *fwd = cJSON_GetObjectItemCaseSensitive(o, "forward");
+   if (cJSON_IsObject(fwd)) {
+      m->forwarded = true;
+      copy_str(m->forward_source, sizeof m->forward_source, str_of(fwd, "source"));
+      copy_str(m->forward_text, sizeof m->forward_text, str_of(fwd, "text"));
+   }
+   m->has_extra = m->attachment_total > 0 || m->has_embed || m->forwarded;
+}
+
 bool
 murmur_colibri_cache_save_messages(const char *account, const murmur_message_list *list)
 {
@@ -310,7 +410,11 @@ murmur_colibri_cache_save_messages(const char *account, const murmur_message_lis
       cJSON_AddStringToObject(o, "text", m->text);
       cJSON_AddStringToObject(o, "createdAt", m->created_at);
       cJSON_AddBoolToObject(o, "edited", m->edited);
-      cJSON_AddBoolToObject(o, "extra", m->has_extra);
+      if (!add_media(o, m)) {
+         cJSON_Delete(o);
+         cJSON_Delete(root);
+         return false;
+      }
       cJSON_AddItemToArray(items, o);
    }
    return write_root(path, root);
@@ -350,7 +454,7 @@ murmur_colibri_cache_load_messages(const char *account, const char *channel, int
       copy_str(m->text, sizeof m->text, str_of(o, "text"));
       copy_str(m->created_at, sizeof m->created_at, str_of(o, "createdAt"));
       m->edited = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o, "edited"));
-      m->has_extra = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o, "extra"));
+      read_media(o, m);
       int64_t epoch = 0;
       if (wf_time_parse_rfc3339(m->created_at, &epoch) == WF_OK) {
          m->created = epoch;
