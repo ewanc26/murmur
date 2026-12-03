@@ -22,7 +22,9 @@ If something here conflicts with the code, the code wins. Update this file to ma
 
 v0.1 is: sign in (app password, or a Wolfram OAuth node), the first-run entropy seed, the Spaces list, a Space's channels, a channel's recent messages (newest at the bottom, author handle and age), sending a message from Murmur's keyboard, TV + GamePad with D-pad, stick and touch, and an SD card cache of Spaces, channels and recent messages.
 
-Out of scope until someone decides otherwise: voice, DMs, moderation, notifications, search, reactions, embeds and attachments (shown as a marker), uploads, themes, and paging further back than the first page of messages.
+Reading media is in scope (Ewan asked for the whole media pipeline, adapted from Colibri's source, on 3 December 2026): pictures and GIFs (first frame) inline and in a full-size viewer, a chip for video, audio and other files, link previews, and forwards.
+
+Out of scope until someone decides otherwise: voice, DMs, moderation, notifications, search, reactions, uploads, video and audio playback (no decoder; Colibri serves no poster), animated playback, spoiler text facets, themes, and paging further back than the first page of messages.
 
 ## 3. Target Platform & Toolchain
 
@@ -50,9 +52,9 @@ murmur/
 ├── src/
 │   ├── main.c            entry point, frame loop, lifecycle events
 │   ├── app/              screens: home, sign-in, entropy, spaces_view, channels_view, channel_view, diagnostics
-│   ├── ui/               renderer, theme, keyboard, listnav, rowlist, popup
+│   ├── ui/               renderer, theme, keyboard, listnav, rowlist, popup, imagecache and imageview (Cobalt's)
 │   ├── input/            VPAD/KPAD/touch
-│   ├── net/              nn::ac status only
+│   ├── net/              nn::ac status, http.c (Cobalt's no-bearer GET for media)
 │   ├── atproto/          session (Cobalt's), colibri.c (pure parsing and bodies), session_colibri.c (the jobs)
 │   ├── cache/            session_store.c (Cobalt's), colibri_cache.c
 │   └── util/             log, paths, rng, entropy, clock, buildinfo
@@ -79,6 +81,8 @@ A status strip (the app's notice) reserves its height with `murmur_render_set_bo
 
 Messages group as Colibri's client groups them (`packages/ui/src/utils/message-groups.ts`): `murmur_colibri_message_joins()` is true for the same author, the same UTC day and less than `MURMUR_MESSAGE_GROUP_SECONDS` (five minutes, exclusive) apart, and never when either time is 0. A joined card drops its name line and sits 2 px under the one before. `murmur_colibri_new_day()` puts a day divider between two cards, labelled by `murmur_colibri_day_label()`. `draw_messages` lays out bottom-up first and draws second, because the topmost card on screen must carry its name line even when it continues a run that has scrolled off the top; do not merge the passes. The GamePad as a remote (one line per message) never drops a name line. Days are UTC days, because the console's clock gives Murmur no time zone.
 
+Media sits under a card's text in Colibri's order: the forward (its source and up to three lines of its text beside a rule), the pictures, a chip for each other file, "+N more" when the message had more attachments than `MURMUR_ATTACHMENTS_MAX`, then the link preview card. One function, `media_block()`, both measures and draws it, so the bottom-up layout and the drawing cannot disagree; keep it that way. Pictures follow Colibri's `MediaGrid.tsx`: one picture at its own ratio clamped to 1:2..5:2 (4:3 when none is given) and at most a third of the surface high; several in rows by its `GROUPS` table, each cell 3:2 and filled (`murmur_image_cover_crop`, object-fit cover). Heights come from the declared width and height, never from the texture, so a picture arriving does not move the list. A card too tall to show whole at the top of the screen, a card squeezed while typing, and the GamePad as a remote summarise the media on one line (`murmur_channel_media_summary`) instead. A spoiler tile says "Spoiler" and is not fetched; opening it in the viewer is the reveal. X, and a tap on a picture on the GamePad, open the viewer (`ui/imageview.c`, Cobalt's) on the lowest message on screen whose pictures or summary can be seen; the viewer takes the frame before the popup and the hint pills, and closes if the channel is left.
+
 ## 6. Colibri
 
 All XRPC, OAuth and crypto go through Wolfram. Colibri's lexicons (`social.colibri.beta.*`, from `colibri-social/api`, `packages/lexicons`) are not in Wolfram, so `src/atproto/colibri.h` names the NSIDs it uses and nothing else. Do not invent an NSID; take any new one from that repository and flag that Wolfram lacks it.
@@ -89,11 +93,12 @@ All XRPC, OAuth and crypto go through Wolfram. Colibri's lexicons (`social.colib
 - **The record key is a TID minted on the console** (`wf_tid_now`) before the first attempt, so the retry writes the same record. Do not let the server choose it.
 - **Space references are canonicalised** to `at:space/...` (`murmur_colibri_canonical_space`) wherever one enters: parsed channels and messages, and at `begin_messages`/`begin_send`. Colibri may serve the legacy `at://<did>/space/...` form, and Wolfram parses only the canonical one.
 - **Responses are flattened once, on the worker**, into the fixed-size structs in `colibri.h`. Drawing touches only `char` arrays. Entries missing a required field are skipped, never guessed.
+- **Media links are signed per viewer and expire.** The AppView serves each attachment as `url` and, for a resizable image, `previewUrl`, both `blob.get` links carrying `viewer`, `exp` and `sig` (an HMAC over did, cid, space, viewer and exp, in 15-minute buckets, good for about an hour: `apps/appview/src/media-token.ts`). Link-preview images are signed proxy links too. So `net/http.c` fetches them with no bearer, and they are capabilities: never log one whole (log the host), never write one to the SD cache. The signature does not cover `variant`, so a channel asks for `variant=thumbnail` (320 px) and the viewer for `timeline` (1280 px), by rewriting the link (`murmur_colibri_media_variant`), never by building one. The image cache keys on the blob (`<did> <cid> <variant>`, `murmur_media_source`), not on the link, because the link changes at every re-sign; a failed entry is retried only when asked for under a new link.
 - **OAuth is a known risk.** Colibri's web client requests its own permission sets. A Wolfram OAuth-node session may not carry them, and the node may not forward `atproto-proxy`. Do not claim OAuth works with Colibri until Ewan has seen it work.
 
 ## 7. The cache
 
-`src/cache/colibri_cache.c` writes Spaces, each Space's channels and each channel's recent messages as small JSON files in the data root (`colibri-spaces.json`, `colibri-ch-<fnv>.json`, `colibri-msg-<fnv>.json`). Each file records a version, the account DID and its key; any mismatch is a miss, so one account never sees another's cache. Writes go to a temporary file and are renamed. The `begin_*` calls preload from the cache under the session lock, then fetch. Sign-out clears every `colibri-*` file after the session.
+`src/cache/colibri_cache.c` writes Spaces, each Space's channels and each channel's recent messages as small JSON files in the data root (`colibri-spaces.json`, `colibri-ch-<fnv>.json`, `colibri-msg-<fnv>.json`). Each file records a version, the account DID and its key; any mismatch is a miss, so one account never sees another's cache. Writes go to a temporary file and are renamed. The `begin_*` calls preload from the cache under the session lock, then fetch. Sign-out clears every `colibri-*` file after the session. Media is cached without its links (version 2): kind, key, name, MIME type, size, dimensions, spoiler and alt, the link card's text and the forward's. A channel opened from the cache shows its pictures as loading until the fetch brings fresh links, and never fetches from a cached one.
 
 ## 8. Coding Conventions
 

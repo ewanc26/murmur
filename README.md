@@ -43,6 +43,8 @@ treat every network flow below as written, not as working.
 - The Spaces you belong to, then each Space's channels
 - A channel's recent messages, newest at the bottom, with each author's name,
   handle and how long ago they wrote
+- Pictures in a message, as Colibri lays them out, and a full-size viewer;
+  a chip for each video, audio or other file; link previews and forwards
 - Sending a message, typed on Murmur's own keyboard
 - TV + GamePad and Off-TV Play, with the D-pad, either stick and touch
 - Spaces, channels and the recent messages of each channel kept on the SD card,
@@ -52,9 +54,9 @@ treat every network flow below as written, not as working.
 ### Not in 0.1
 
 Voice channels, direct messages, moderation, notifications, search, reactions,
-embeds and attachments, uploads and themes. A message with an attachment shows
-a marker saying so rather than the attachment. Voice channels are listed but
-do not open.
+uploads and themes. Videos and audio show as a chip with their name and size,
+because there is nothing to play them with; a GIF shows its first frame.
+Voice channels are listed but do not open.
 
 ## Requirements
 

@@ -72,11 +72,29 @@ If Colibri cannot send the categories, the channels are listed without them rath
 
 ![A channel on the TV](mockups/channel-tv.png)
 
-The channel's recent messages, newest at the bottom. Each one shows who wrote it, their handle and how long ago. Your own messages have a pale bar down their left edge, so you can find them. A message that carries an attachment, a forward or a link preview says so instead of showing it.
+The channel's recent messages, newest at the bottom. Each one shows who wrote it, their handle and how long ago. Your own messages have a pale bar down their left edge, so you can find them.
 
 Messages from one person a few minutes apart are drawn as one run, with their name only on the first, as Colibri shows them. Where the day changes, a line says which day the messages below it are from (Today, Yesterday, or the date, in UTC).
 
 ![Older messages: a run, and a day divider](mockups/channel-scrolled-tv.png)
+
+Pictures appear under the text, laid out as Colibri lays them out: one at its own shape, several in rows. A GIF shows its first frame, marked GIF. A spoiler stays covered until you open it.
+
+![Pictures in a channel](mockups/channel-media-tv.png)
+
+Files Murmur cannot show, such as a video, a recording or a document, appear as a line with their name and size. A link preview shows the site, the title and its picture. A forwarded message says which channel it came from.
+
+![Files and a link preview](mockups/channel-files-tv.png)
+
+![A forwarded message](mockups/channel-forward-tv.png)
+
+A message too tall to fit at the top of the screen, and every message on the GamePad while it is a remote for the TV, says what it carries in one line instead ("2 pictures, 1 file").
+
+When you open a channel, Murmur first shows what it saved last time. Pictures wait for the fresh messages before they load, because the links Colibri gives for them only work for about an hour.
+
+- **X**, or tapping a picture on the GamePad, opens the pictures of the lowest message on screen that has some, as large as the screen allows, with the author's description under them. **Left/Right** moves between them; **B**, **A** or a tap closes the viewer.
+
+![A picture in the viewer](mockups/viewer-tv.png)
 
 - **Up/Down**, or dragging, moves back through the messages Murmur holds and forward again.
 ![Writing a message: the keys on the GamePad](mockups/compose-drc.png)
