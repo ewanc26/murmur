@@ -95,7 +95,7 @@ jobs:
           # the image, so try those before giving up. This has bitten three of
           # four runs on 2026-10-05 alone, and burning the retry loop only
           # turned a two-second refresh failure into a two-minute one.
-          extra_pkgs="wiiu-sdl2 wiiu-sdl2_ttf wiiu-curl wiiu-mbedtls"
+          extra_pkgs="wiiu-sdl2 wiiu-sdl2_ttf wiiu-sdl2_image wiiu-curl wiiu-mbedtls"
           install_extra() {
             dkp-pacman -S --noconfirm --needed $extra_pkgs
           }
