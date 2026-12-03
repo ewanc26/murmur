@@ -13,6 +13,86 @@ row_height(murmur_render *r, const murmur_metrics *m)
           murmur_font_line_height(r, MURMUR_FONT_CAPTION) + m->pad_tile;
 }
 
+/* Six muted hues, as Cobalt tints its avatar placeholders: distinct enough to
+ * tell rows apart, never brighter than the palette around them. */
+static SDL_Color
+badge_tint(const char *seed)
+{
+   if (!seed || !seed[0]) {
+      return MURMUR_COLOUR_ACCENT;
+   }
+   uint32_t h = 2166136261u;
+   for (const char *p = seed; *p; p++) {
+      h ^= (unsigned char) *p;
+      h *= 16777619u;
+   }
+   static const SDL_Color tints[] = {
+      { 0x3E, 0x63, 0x9B, 0xFF }, { 0x4B, 0x87, 0x7A, 0xFF },
+      { 0x8A, 0x6A, 0x3C, 0xFF }, { 0x8B, 0x4F, 0x63, 0xFF },
+      { 0x63, 0x51, 0x8E, 0xFF }, { 0x3F, 0x74, 0x8C, 0xFF },
+   };
+   return tints[h % (sizeof(tints) / sizeof(tints[0]))];
+}
+
+/* The first UTF-8 character of `s`, so a name starting with an accented
+ * letter or a CJK character is not cut mid-sequence. */
+static bool
+first_char(const char *s, char *out, size_t cap)
+{
+   if (!s || !s[0] || cap < 5) {
+      return false;
+   }
+   const unsigned char c = (unsigned char) s[0];
+   size_t n = c < 0x80 ? 1 : (c >> 5) == 0x6 ? 2 : (c >> 4) == 0xE ? 3 : (c >> 3) == 0x1E ? 4 : 1;
+   for (size_t i = 1; i < n; i++) {
+      if (((unsigned char) s[i] & 0xC0) != 0x80) {
+         n = 1;
+         break;
+      }
+   }
+   memcpy(out, s, n);
+   out[n] = '\0';
+   if (n == 1 && out[0] >= 'a' && out[0] <= 'z') {
+      out[0] = (char) (out[0] - 'a' + 'A');
+   }
+   return true;
+}
+
+/* Returns the width taken, badge plus the space after it. */
+static int
+draw_badge(murmur_render *r, const murmur_row *row, const SDL_Rect *rect, const murmur_metrics *m)
+{
+   const int side = rect->h - 2 * m->pad_tile;
+   if (!row->badge || side < 16) {
+      return 0;
+   }
+   const SDL_Rect box = { rect->x + m->pad_tile, rect->y + m->pad_tile, side, side };
+   SDL_Color tint = badge_tint(row->badge_seed);
+   if (row->dim) {
+      tint.a = 0x70;
+   }
+   /* The tile radius, which is what the corner texture is built at: a larger
+    * one would stretch it, and the edge would step. */
+   murmur_fill_rounded_rect(r, &box, m->tile_radius, tint);
+
+   const SDL_Color ink = { 0xFF, 0xFF, 0xFF, 0xFF };
+   char letter[8];
+   const char *glyph = row->badge_icon;
+   murmur_font_id font = MURMUR_FONT_ICON_MEDIUM;
+   if (!glyph) {
+      if (!first_char(row->name, letter, sizeof letter)) {
+         return side + m->pad_tile;
+      }
+      glyph = letter;
+      font = side >= 2 * murmur_font_line_height(r, MURMUR_FONT_BODY) ? MURMUR_FONT_HEADING
+                                                                      : MURMUR_FONT_BODY;
+   }
+   int w = 0, h = 0;
+   murmur_text_size(r, font, glyph, &w, &h);
+   murmur_draw_text(r, font, glyph, box.x + (side - w) / 2, box.y + (side - h) / 2, ink);
+   return side + m->pad_tile;
+}
+
 static void
 draw_row(murmur_render *r, const murmur_row *row, const SDL_Rect *rect, bool focused,
          const murmur_metrics *m)
@@ -21,7 +101,7 @@ draw_row(murmur_render *r, const murmur_row *row, const SDL_Rect *rect, bool foc
 
    const int caption_h = murmur_font_line_height(r, MURMUR_FONT_CAPTION);
    const int body_h = murmur_font_line_height(r, MURMUR_FONT_BODY);
-   const int left = rect->x + m->pad_tile;
+   const int left = rect->x + m->pad_tile + draw_badge(r, row, rect, m);
    const int right = rect->x + rect->w - m->pad_tile;
    const bool has_caption = row->caption && row->caption[0];
    const int content_h = body_h + (has_caption ? caption_h + m->line_gap : 0);

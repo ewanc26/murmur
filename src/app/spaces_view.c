@@ -64,6 +64,10 @@ space_row(int index, murmur_row *out, void *userdata)
    out->tag = s->handle[0] ? s->handle : "";
    out->caption = s->unavailable ? "Its server did not answer. Try again later." : "";
    out->dim = s->unavailable;
+   /* The Space's initial on a tint of its own, so a list of them reads as
+    * different places at a glance. */
+   out->badge = true;
+   out->badge_seed = s->did;
 }
 
 void
