@@ -1,0 +1,90 @@
+# Secrets — NEVER commit these.
+# entropy.bin is a per-installation 64-byte seed for Wolfram's DRBG. A shared
+# seed would give every console identical key material, so it must not reach
+# the repository. See src/util/entropy.h and AGENTS.md §13.
+entropy.bin
+*.entropy
+session.dat
+device.key
+
+# Fetched at build time by tools/fetch_cacert.sh, not committed: the Mozilla
+# set expires, and a stale bundle in git fails on console in a way that reads
+# as a network bug. `make cacert` refreshes it.
+romfs/cacert.pem
+
+# Stamped by `make buildinfo` (commit, build number, date).
+src/util/buildinfo_gen.h
+
+# Build products
+build/
+dist/
+*.rpx
+*.wuhb
+*.lst
+
+# Agent tooling scratch (only the repository-root directory)
+/.letta/
+
+# Prerequisites
+*.d
+
+# Object files
+*.o
+*.ko
+*.obj
+*.elf
+
+# Linker output
+*.ilk
+*.map
+*.exp
+
+# Precompiled Headers
+*.gch
+*.pch
+
+# Libraries
+*.lib
+*.a
+*.la
+*.lo
+
+# Shared objects (inc. Windows DLLs)
+*.dll
+*.so
+*.so.*
+*.dylib
+
+# Executables
+*.exe
+*.out
+*.app
+*.i*86
+*.x86_64
+*.hex
+
+# Debug files
+*.dSYM/
+*.su
+*.idb
+*.pdb
+
+# Kernel Module Compile Results
+*.mod*
+*.cmd
+.tmp_versions/
+modules.order
+Module.symvers
+Mkfile.old
+dkms.conf
+
+# debug information files
+*.dwo
+
+# Python bytecode from tools/*.py. The interpreter writes it next to the source,
+# and it is specific to the interpreter that ran, so it must not be committed.
+__pycache__/
+*.pyc
+
+# macOS
+.DS_Store
