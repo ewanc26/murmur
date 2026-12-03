@@ -65,6 +65,12 @@ murmur/
 
 Cobalt's rules apply unchanged: every screen lays itself out per surface, `murmur_render_set_role()` marks the TV as `READER`, the GamePad as `REMOTE` in split play and `FULL` in Off-TV Play, and there is no second set of screens. Lists use `murmur_listnav` and draw through `ui/rowlist.c` (`murmur_rowlist_draw`), which every Murmur list screen shares; do not copy its row drawing into a screen. A list screen calls `murmur_listnav_move` first and `murmur_listnav_follow` last. Touch drags scroll lists through `murmur_input_drag_list`.
 
+Rows can carry a badge (`murmur_row.badge`): a Space gets its initial on a tint picked from its DID, and a channel a glyph from `MURMUR_FONT_ICON_MEDIUM`. Badge corners use `tile_radius`, because the corner texture is built at that radius and a larger one steps.
+
+Home is one layout, `home_layout()` in `app_home.c`: Spaces as a hero tile on the left and the other four entries in a 2 x 2 block. The drawing on both surfaces, the GamePad's touch rectangles and the D-pad's `NEIGHBOUR` table all come from it. Change all three together, or the tile a press lands on will not be the one drawn there.
+
+A status strip (the app's notice) reserves its height with `murmur_render_set_bottom_reserve()` before the screen draws, and `murmur_content_bottom()` already allows for it. Lay a screen out against `murmur_content_bottom()`, never against the footer's own position, or its last row runs under the strip. The reserve is cleared by `murmur_render_begin()`.
+
 `app/channel_view.c` is modelled on Cobalt's `app/chat_thread.c`: messages are held oldest-first and drawn up from the bottom, `offset` counts messages skipped from the newest end, and the draft survives a failed send.
 
 ## 6. Colibri
@@ -102,6 +108,7 @@ Murmur follows the same commit conventions as Wolfram and Cobalt (see that repo'
 
 - `make test` (= `make -C tests all`) runs the compile sweep with and without Wolfram, the link check against a host Wolfram build, and the unit tests. CI also runs `tools/check-shared-logic.sh` and builds the WUHB with devkitPPC.
 - Unit-test every pure function in `atproto/colibri.c` and `cache/colibri_cache.c` when you change it. Nothing that talks to Colibri is tested on the host: there is no mock of Colibri's AppView.
+- `make -C tests mockup` draws every screen with the real app and renderer from invented data, on both surfaces and in Off-TV Play, and fails if a screen does not open. It marks the session signed in and fills the SD card cache directly, so it needs no network and no Wolfram build. `python3 tools/make-mockups.py` turns the frames into `docs/mockups/*.png`. When a screen changes visibly, regenerate both and look at them before opening the PR; the guide shows them. They are mockups, never a substitute for the console.
 - Cemu needs `otp.bin` and `seeprom.bin` to go online at all. Without them Murmur waits at the network gate; that is not a Murmur bug.
 - State exactly what ran and where. Every network flow needs a console pass before it counts as working; file those as `needs-owner` issues.
 
@@ -273,7 +280,7 @@ the bottom instead.
 
 ### The user guide
 
-`docs/guide.md` is written from the code, one section per screen. When you change a button binding or a footer prompt, change the guide in the same PR. There are no screenshots yet: Cobalt's snapshot renderer depends on Wolfram's mock PDS, which has no Colibri AppView.
+`docs/guide.md` is written from the code, one section per screen. When you change a button binding or a footer prompt, change the guide in the same PR. Its pictures are `docs/mockups/*.png` from the mockup harness (§9).
 
 ### Assets
 

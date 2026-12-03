@@ -7,6 +7,19 @@ the GitHub release notes, so keep the `## [x.y.z] - date` headings exact.
 
 ## [Unreleased]
 
+### Changed
+
+- Home puts Spaces in a large tile with the account you are signed in as, and the other entries beside it, each with an icon. The D-pad moves to the tile that is in that direction.
+- Spaces each get their initial on a colour of their own, and channels a # (or a people glyph for voice), so a list reads at a glance.
+- While an OAuth pairing waits, the sign-in screen shows only the link and the code, large enough to read from across the room.
+- The first-run seed bar is visible before you start, and shows how far you have got.
+
+### Fixed
+
+- An error message no longer covers the newest message in a channel, or the last row of a list.
+- A long older message at the top of a channel is cut to fit instead of being left out, which had left an empty band above the rest.
+- The sign-in form fits on both screens, with its button prompts, instead of running off the bottom.
+
 ## [0.1.0] - 2026-12-03
 
 ### Added
