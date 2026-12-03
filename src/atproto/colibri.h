@@ -208,6 +208,25 @@ bool murmur_colibri_text_valid(const char *text);
 char *murmur_colibri_send_body(bool via_pds, const char *channel, const char *repo,
                                const char *rkey, const char *text, const char *created_at);
 
+/*
+ * Grouping, as Colibri's client does it (packages/ui/src/utils/message-groups.ts):
+ * a message continues the one before it when both are by the same author, on
+ * the same day, and less than MURMUR_MESSAGE_GROUP_SECONDS apart. A message
+ * whose time is unknown (created == 0) never joins and never starts a day.
+ * Days are UTC days: the console's clock carries no time zone Murmur can read.
+ */
+#define MURMUR_MESSAGE_GROUP_SECONDS (5 * 60)
+
+bool murmur_colibri_message_joins(const murmur_message *prev, const murmur_message *cur);
+
+/* `cur` is on a later (or earlier) day than `prev`, so a day divider goes
+ * between them. False when either time is unknown. */
+bool murmur_colibri_new_day(const murmur_message *prev, const murmur_message *cur);
+
+/* The divider's text for the day `when` falls on, seen at `now`: "Today",
+ * "Yesterday", or "3 December 2026". Empty when `when` is 0. */
+void murmur_colibri_day_label(int64_t when, int64_t now, char *out, size_t cap);
+
 /* Copy a parsed message list into the screen's buffer only if it is for the
  * same channel; keeps a late page from landing on the wrong channel. */
 bool murmur_message_list_same_channel(const murmur_message_list *a, const char *channel);
