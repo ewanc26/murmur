@@ -184,12 +184,14 @@ seed_cache(void)
    murmur_channel_list ch;
    murmur_channel_list_reset(&ch);
    snprintf(ch.community, sizeof ch.community, "%s", SPACE_DID);
-   static const struct { const char *rkey, *name, *topic; bool text; } cs[] = {
-      { "general", "general", "Anything with feathers", true },
-      { "sightings", "sightings", "What you saw, where and when", true },
-      { "photos", "photos", "Pictures, with species if you know it", true },
-      { "gear", "gear", "Binoculars, scopes and field guides", true },
-      { "dawn-chorus", "dawn-chorus", "", false },
+   /* Already in the order apply_categories leaves it: no category first,
+    * then each category's channels. */
+   static const struct { const char *rkey, *name, *topic, *category; bool text; } cs[] = {
+      { "general", "general", "Anything with feathers", "", true },
+      { "sightings", "sightings", "What you saw, where and when", "In the field", true },
+      { "photos", "photos", "Pictures, with species if you know it", "In the field", true },
+      { "gear", "gear", "Binoculars, scopes and field guides", "Kit", true },
+      { "dawn-chorus", "dawn-chorus", "", "Kit", false },
    };
    for (size_t i = 0; i < sizeof cs / sizeof cs[0]; i++) {
       murmur_channel *c = &ch.items[ch.count++];
@@ -197,6 +199,7 @@ seed_cache(void)
                SPACE_DID, cs[i].text ? "text" : "voice", cs[i].rkey);
       snprintf(c->name, sizeof c->name, "%s", cs[i].name);
       snprintf(c->topic, sizeof c->topic, "%s", cs[i].topic);
+      snprintf(c->category, sizeof c->category, "%s", cs[i].category);
       c->text = cs[i].text;
    }
    murmur_colibri_cache_save_channels(ME_DID, &ch);
@@ -308,6 +311,15 @@ walk(const char *prefix)
    press(MURMUR_BTN_CONFIRM);
    expect_screen(MURMUR_SCREEN_CHANNELS, "Channels");
    SHOT("channels");
+   /* Down to the last channel, so the list scrolls and the heading of the
+    * section on screen is drawn at its top; then back to #general. */
+   for (int i = 0; i < 4; i++) {
+      press(MURMUR_BTN_DOWN);
+   }
+   SHOT("channels-scrolled");
+   for (int i = 0; i < 4; i++) {
+      press(MURMUR_BTN_UP);
+   }
    press(MURMUR_BTN_CONFIRM);
    expect_screen(MURMUR_SCREEN_CHANNEL, "channel");
    SHOT("channel");
