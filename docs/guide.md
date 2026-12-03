@@ -64,7 +64,9 @@ If you belong to no Spaces yet, the screen says so and offers only +, to look ag
 
 ![Channels, on the GamePad](mockups/channels-drc.png)
 
-The Space's channels, each with its topic. A opens a text channel; + refreshes. Voice channels are listed, dimmed, and do not open: Murmur has no voice.
+The Space's channels, each with its topic, under the Space's categories in the order Colibri shows them. Channels in no category come first. A opens a text channel; + refreshes. Voice channels are listed, dimmed, and do not open: Murmur has no voice.
+
+If Colibri cannot send the categories, the channels are listed without them rather than not at all.
 
 ## A channel
 
