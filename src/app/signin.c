@@ -249,6 +249,52 @@ draw_status(const murmur_signin *s, murmur_render *r, int y)
                             m->pad_edge, y, m->width - 2 * m->pad_edge, 2, colour);
 }
 
+/*
+ * While an OAuth pairing is waiting, the form has nothing left to do, so the
+ * screen becomes the pairing panel: the link and the code at a size readable
+ * from the sofa, since they are typed on another device. This is the only
+ * screen either is ever drawn on.
+ */
+static void
+draw_pairing(murmur_render *r, const char *url, const char *code)
+{
+   const murmur_metrics *m = murmur_render_metrics(r);
+   murmur_draw_page_title(r, "Sign in", "Finish on a phone or computer");
+
+   const int top = murmur_content_top(r);
+   const int bottom = murmur_content_bottom(r);
+   const int w = m->width - 2 * m->pad_edge;
+   const SDL_Rect panel = { m->pad_edge, top, w, bottom - top - m->gap };
+   murmur_draw_tile(r, &panel, 0.0f);
+
+   const int caption_h = murmur_font_line_height(r, MURMUR_FONT_CAPTION);
+   const int body_h = murmur_font_line_height(r, MURMUR_FONT_BODY);
+   const int title_h = murmur_font_line_height(r, MURMUR_FONT_TITLE);
+   const int inner = w - 2 * m->pad_tile;
+   int y = panel.y + m->pad_tile;
+
+   murmur_draw_text_centred(r, MURMUR_FONT_CAPTION, "Open this link on another device:",
+                            panel.x, y, panel.w, MURMUR_COLOUR_TEXT_DIM);
+   y += caption_h + m->line_gap;
+   murmur_draw_text_wrapped(r, MURMUR_FONT_BODY, url, panel.x + m->pad_tile, y, inner, 2,
+                            MURMUR_COLOUR_ACCENT_TEXT);
+   y += 2 * body_h + m->gap;
+   if (code && code[0]) {
+      murmur_draw_text_centred(r, MURMUR_FONT_CAPTION, "and enter this code:", panel.x, y,
+                               panel.w, MURMUR_COLOUR_TEXT_DIM);
+      y += caption_h + m->line_gap;
+      murmur_draw_text_centred(r, MURMUR_FONT_TITLE, code, panel.x, y, panel.w,
+                               MURMUR_COLOUR_TEXT);
+      y += title_h + m->gap;
+   }
+   if (y + caption_h < panel.y + panel.h) {
+      murmur_draw_text_centred(r, MURMUR_FONT_CAPTION,
+                               "Murmur carries on by itself once you have approved it.",
+                               panel.x, y, panel.w, MURMUR_COLOUR_TEXT_DIM);
+   }
+   murmur_draw_hints(r, "Waiting...");
+}
+
 /* The whole-screen single-field view used while the keyboard is up. */
 static void
 draw_editing(murmur_signin *s, murmur_render *r, murmur_surface_id surface)
@@ -307,7 +353,7 @@ draw_fields(murmur_signin *s, murmur_render *r, murmur_surface_id surface)
 
    const int top = murmur_content_top(r);
    const int row_w = m->width - 2 * m->pad_edge;
-   const int row_gap = m->gap;
+   const int row_gap = touchable ? m->gap / 2 : m->gap;
 
    /*
     * A field row stacks its label above its value, so the height comes from
@@ -320,6 +366,27 @@ draw_fields(murmur_signin *s, murmur_render *r, murmur_surface_id surface)
    if (row_h < m->font_body * 2) {
       row_h = m->font_body * 2;
    }
+   /* Five rows (four fields and the button) and two status lines have to fit
+    * between the header and the footer. The rows give up their padding
+    * first, never below what the label and value need, and the GamePad's
+    * never below a fingertip. */
+   {
+      const int status_room = 2 * label_h + row_gap;
+      const int avail = murmur_content_bottom(r) - top - status_room - 4 * row_gap;
+      const int fit = avail / 5;
+      const int floor_h = label_h + value_h + 4;
+      if (fit < row_h) {
+         row_h = fit;
+      }
+      if (row_h < floor_h) {
+         row_h = floor_h;
+      }
+      if (touchable && row_h < 44) {
+         row_h = 44;
+      }
+   }
+   /* Label and value as one block, centred in the row whatever its height. */
+   const int text_top = (row_h - label_h - value_h) / 2;
 
    int y = top;
    for (int i = 0; i <= ROW_SHOW_PASSWORD; i++) {
@@ -330,16 +397,12 @@ draw_fields(murmur_signin *s, murmur_render *r, murmur_surface_id surface)
       if (i == ROW_SHOW_PASSWORD) {
          /* A toggle, not a field: its value is On or Off, never the password. */
          murmur_draw_text(r, MURMUR_FONT_CAPTION, "Show app password",
-                          row.x + m->pad_tile, row.y + m->pad_tile / 2,
-                          MURMUR_COLOUR_TEXT_DIM);
+                          row.x + m->pad_tile, row.y + text_top, MURMUR_COLOUR_TEXT_DIM);
          murmur_draw_text(r, MURMUR_FONT_BODY, s->show_password ? "On" : "Off",
-                          row.x + m->pad_tile,
-                          row.y + m->pad_tile / 2 + label_h,
-                          MURMUR_COLOUR_TEXT);
+                          row.x + m->pad_tile, row.y + text_top + label_h, MURMUR_COLOUR_TEXT);
       } else {
          murmur_draw_text(r, MURMUR_FONT_CAPTION, FIELDS[i].label,
-                          row.x + m->pad_tile, row.y + m->pad_tile / 2,
-                          MURMUR_COLOUR_TEXT_DIM);
+                          row.x + m->pad_tile, row.y + text_top, MURMUR_COLOUR_TEXT_DIM);
 
          char scratch[MURMUR_PASSWORD_MAX];
          const char *shown = field_display(s, i, scratch, sizeof(scratch));
@@ -350,7 +413,7 @@ draw_fields(murmur_signin *s, murmur_render *r, murmur_surface_id surface)
 
          murmur_draw_text_fitted(r, MURMUR_FONT_BODY, shown,
                                  row.x + m->pad_tile,
-                                 row.y + m->pad_tile / 2 + label_h,
+                                 row.y + text_top + label_h,
                                  row_w - 2 * m->pad_tile,
                                  empty ? MURMUR_COLOUR_TEXT_DIM : MURMUR_COLOUR_TEXT);
       }
@@ -373,21 +436,24 @@ draw_fields(murmur_signin *s, murmur_render *r, murmur_surface_id surface)
    }
 
    y += row_h + row_gap;
-   /* Two lines, not three: the unavailable-build note below needs the space
-    * more than a long error message does. */
-   draw_status(s, r, y);
 
-   /* If sign-in cannot work at all, say so here rather than letting someone
-    * type a password into a build that was never going to send it. */
+   /* If sign-in cannot work at all, say so where the status goes, rather than
+    * letting someone type a password into a build that was never going to
+    * send it. Otherwise the status line: two lines, which is all the room the
+    * rows above leave. */
    const char *blocker = murmur_session_blocker();
    if (blocker && !murmur_session_busy()) {
       char note[MURMUR_MESSAGE_MAX];
       snprintf(note, sizeof(note), "Sign-in is unavailable: %s. "
                                    "See Diagnostics.", blocker);
-      murmur_draw_text_wrapped(r, MURMUR_FONT_CAPTION, note, m->pad_edge,
-                               m->height - m->pad_edge - 2 * m->font_caption,
-                               row_w, 2, MURMUR_COLOUR_ERROR);
+      murmur_draw_text_wrapped(r, MURMUR_FONT_CAPTION, note, m->pad_edge, y, row_w, 2,
+                               MURMUR_COLOUR_ERROR);
+   } else {
+      draw_status(s, r, y);
    }
+
+   murmur_draw_hints(r, murmur_session_busy() ? "Working..."
+                                              : "A: edit or choose   Up/Down: move   B: back");
 }
 
 void
@@ -397,7 +463,10 @@ murmur_signin_draw(murmur_signin *s, murmur_render *r, murmur_surface_id surface
       return;
    }
 
-   if (s->editing >= 0) {
+   const char *pair_url = murmur_session_pair_url();
+   if (murmur_session_busy() && pair_url && pair_url[0]) {
+      draw_pairing(r, pair_url, murmur_session_pair_code());
+   } else if (s->editing >= 0) {
       draw_editing(s, r, surface);
    } else {
       draw_fields(s, r, surface);
