@@ -25,6 +25,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCENES = [
     "first-run", "sign-in", "pairing", "home", "spaces", "channels",
     "channel", "compose", "draft", "channel-error", "offtv-channel",
+    "spaces-empty", "diagnostics",
 ]
 
 

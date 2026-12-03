@@ -386,8 +386,26 @@ main(int argc, char **argv)
       press(MURMUR_BTN_BACK);
    }
 
-   seed_cache();
+   /* Signed in with nothing cached and no Colibri to ask: the empty list
+    * and whatever the failed fetch says. */
    sign_in_mock();
+   g_app->selected = 0;
+   press(MURMUR_BTN_CONFIRM);
+   expect_screen(MURMUR_SCREEN_SPACES, "Spaces (empty)");
+   settle(30);
+   shoot("spaces-empty");
+   clear_notice();
+   press(MURMUR_BTN_BACK);
+
+   g_app->selected = 3; /* Diagnostics */
+   press(MURMUR_BTN_CONFIRM);
+   expect_screen(MURMUR_SCREEN_DIAGNOSTICS, "diagnostics");
+   shoot("diagnostics");
+   while (murmur_app_screen(g_app) != MURMUR_SCREEN_HOME) {
+      press(MURMUR_BTN_BACK);
+   }
+
+   seed_cache();
    settle(5);
    walk("");
 
