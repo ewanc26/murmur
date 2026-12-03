@@ -13,6 +13,7 @@ the GitHub release notes, so keep the `## [x.y.z] - date` headings exact.
 - Spaces each get their initial on a colour of their own, and channels a # (or a people glyph for voice), so a list reads at a glance. ([#4](https://github.com/ewanc26/murmur/pull/4))
 - While an OAuth pairing waits, the sign-in screen shows only the link and the code, large enough to read from across the room. ([#4](https://github.com/ewanc26/murmur/pull/4))
 - The first-run seed bar is visible before you start, and shows how far you have got. ([#4](https://github.com/ewanc26/murmur/pull/4))
+- Diagnostics lists each item with its label in a column of its own, and only the part that is wrong turns red. ([#5](https://github.com/ewanc26/murmur/pull/5))
 
 ### Fixed
 
