@@ -28,6 +28,15 @@ SDL_Color MURMUR_COLOUR_ERROR       = { 0xFF, 0x8F, 0x86, 0xFF };
 SDL_Color MURMUR_COLOUR_PILL        = { 0x26, 0x23, 0x42, 0xF0 };
 SDL_Color MURMUR_COLOUR_CHIP        = { 0x31, 0x2D, 0x52, 0xFF };
 
+/* Muted, so a list of Spaces is told apart by colour without any of them
+ * reading as selected: amber is kept for selection. */
+const SDL_Color MURMUR_BADGE_TINTS[MURMUR_BADGE_TINT_COUNT] = {
+   { 0x3E, 0x63, 0x9B, 0xFF }, { 0x3F, 0x7A, 0x6E, 0xFF },
+   { 0x8A, 0x6A, 0x3C, 0xFF }, { 0x8B, 0x4F, 0x63, 0xFF },
+   { 0x63, 0x51, 0x8E, 0xFF }, { 0x3F, 0x74, 0x8C, 0xFF },
+};
+const SDL_Color MURMUR_COLOUR_BADGE_INK = { 0xFF, 0xFF, 0xFF, 0xFF };
+
 /*
  * TV metrics assume a living-room viewing distance: fewer, larger things.
  * The 28px body size is roughly the smallest that stays comfortable on a 720p

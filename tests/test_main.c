@@ -159,6 +159,10 @@ test_palette_contrast(void)
    CHECK(contrast(MURMUR_COLOUR_TEXT, MURMUR_COLOUR_BG_BOTTOM) >= 4.5);
    CHECK(contrast(MURMUR_COLOUR_TEXT_DIM, MURMUR_COLOUR_BG_BOTTOM) >= 4.5);
    CHECK(contrast(MURMUR_COLOUR_ERROR, MURMUR_COLOUR_BG_BOTTOM) >= 4.5);
+   /* A Space's initial on its badge; a channel's glyph on the chip. */
+   for (int i = 0; i < MURMUR_BADGE_TINT_COUNT; i++) {
+      CHECK(contrast(MURMUR_COLOUR_BADGE_INK, MURMUR_BADGE_TINTS[i]) >= 4.5);
+   }
    /* The selection ring and the amber bar have to stand off the card. */
    CHECK(contrast(MURMUR_COLOUR_ACCENT, MURMUR_COLOUR_TILE) >= 3.0);
 }

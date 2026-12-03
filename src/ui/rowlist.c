@@ -18,20 +18,17 @@ row_height(murmur_render *r, const murmur_metrics *m)
 static SDL_Color
 badge_tint(const char *seed)
 {
+   /* No seed (a channel): the quiet chip colour, not the accent, which
+    * means "selected" and would make every row look half chosen. */
    if (!seed || !seed[0]) {
-      return MURMUR_COLOUR_ACCENT;
+      return MURMUR_COLOUR_CHIP;
    }
    uint32_t h = 2166136261u;
    for (const char *p = seed; *p; p++) {
       h ^= (unsigned char) *p;
       h *= 16777619u;
    }
-   static const SDL_Color tints[] = {
-      { 0x3E, 0x63, 0x9B, 0xFF }, { 0x4B, 0x87, 0x7A, 0xFF },
-      { 0x8A, 0x6A, 0x3C, 0xFF }, { 0x8B, 0x4F, 0x63, 0xFF },
-      { 0x63, 0x51, 0x8E, 0xFF }, { 0x3F, 0x74, 0x8C, 0xFF },
-   };
-   return tints[h % (sizeof(tints) / sizeof(tints[0]))];
+   return MURMUR_BADGE_TINTS[h % MURMUR_BADGE_TINT_COUNT];
 }
 
 /* The first UTF-8 character of `s`, so a name starting with an accented
@@ -75,7 +72,8 @@ draw_badge(murmur_render *r, const murmur_row *row, const SDL_Rect *rect, const 
     * one would stretch it, and the edge would step. */
    murmur_fill_rounded_rect(r, &box, m->tile_radius, tint);
 
-   const SDL_Color ink = { 0xFF, 0xFF, 0xFF, 0xFF };
+   const SDL_Color ink = (row->badge_seed && row->badge_seed[0]) ? MURMUR_COLOUR_BADGE_INK
+                                                                 : MURMUR_COLOUR_TEXT_DIM;
    char letter[8];
    const char *glyph = row->badge_icon;
    murmur_font_id font = MURMUR_FONT_ICON_MEDIUM;
