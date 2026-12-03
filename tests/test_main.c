@@ -1352,10 +1352,14 @@ test_colibri_cache(void)
    snprintf(ch.items[0].space, sizeof ch.items[0].space, CH_CANON);
    snprintf(ch.items[0].name, sizeof ch.items[0].name, "general");
    ch.items[0].text = true;
+   snprintf(ch.items[0].category, sizeof ch.items[0].category, "Talk");
+   snprintf(ch.items[0].category_rkey, sizeof ch.items[0].category_rkey, "talk");
    CHECK(murmur_colibri_cache_save_channels("did:plc:me", &ch));
    CHECK(murmur_colibri_cache_load_channels("did:plc:me", "did:plc:a", &ch_in));
    CHECK(ch_in.count == 1 && ch_in.items[0].text);
    CHECK_STR(ch_in.items[0].space, CH_CANON);
+   CHECK_STR(ch_in.items[0].category, "Talk");
+   CHECK_STR(ch_in.items[0].category_rkey, "talk");
    CHECK(!murmur_colibri_cache_load_channels("did:plc:me", "did:plc:b", &ch_in));
 
    murmur_message_list msgs, msgs_in;
