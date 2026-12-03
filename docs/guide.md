@@ -56,6 +56,10 @@ The Colibri Spaces you belong to. A opens one; + refreshes. A Space Colibri says
 
 Whatever Murmur saw last time is shown straight away while it asks Colibri again, so the list can change under you a moment after it appears.
 
+If you belong to no Spaces yet, the screen says so and offers only +, to look again after you have joined one in Colibri.
+
+![No Spaces yet, on the GamePad](mockups/spaces-empty-drc.png)
+
 ## Channels
 
 ![Channels, on the GamePad](mockups/channels-drc.png)
@@ -87,4 +91,6 @@ Only the most recent messages are held; Murmur does not page further back in 0.1
 
 ## Diagnostics
 
-Paths, network state, library versions, the trust store, Wolfram, whether sign-in is available (a missing entropy seed shows here), the network worker, the Colibri AppView Murmur asks, and the session. If something will not connect, this is the screen to look at, and the one to photograph for an issue.
+![Diagnostics on the GamePad](mockups/diagnostics-drc.png)
+
+Paths, network state, library versions, the trust store, Wolfram, whether sign-in is available (a missing entropy seed shows here), the network worker, the Colibri AppView Murmur asks, and the session, one per row. Anything that would stop Murmur working is shown in red. If something will not connect, this is the screen to look at, and the one to photograph for an issue.
