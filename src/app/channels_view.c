@@ -88,5 +88,6 @@ murmur_channels_view_draw(murmur_channels_view *view, const murmur_channel_list 
    murmur_draw_page_title(r, view->space_name[0] ? view->space_name : "Channels", "Channels");
    murmur_rowlist_draw(r, surface, &view->nav, visible_count(view, list), channel_row,
                        (void *) list, murmur_session_busy(), "No channels",
-                       "This Space has no channels you can see.", "A: open   +: refresh");
+                       "This Space has no channels you can see.", "A: open   +: refresh",
+                       "+: refresh");
 }

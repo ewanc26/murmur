@@ -135,7 +135,7 @@ draw_row(murmur_render *r, const murmur_row *row, const SDL_Rect *rect, bool foc
 void
 murmur_rowlist_draw(murmur_render *r, murmur_surface_id surface, murmur_listnav *nav, int count,
                     murmur_row_fn row_fn, void *userdata, bool busy, const char *empty,
-                    const char *empty_detail, const char *hint)
+                    const char *empty_detail, const char *hint, const char *empty_hint)
 {
    const murmur_metrics *m = murmur_render_metrics(r);
    const int top = murmur_content_top(r);
@@ -148,7 +148,9 @@ murmur_rowlist_draw(murmur_render *r, murmur_surface_id surface, murmur_listnav 
       murmur_draw_empty_state(r, top, bottom, busy ? "Loading..." : empty,
                               busy ? "" : empty_detail);
       murmur_listnav_draw_empty(nav, touchable);
-      murmur_draw_hints(r, busy ? "Working..." : hint);
+      /* An empty list offers only what still works on it: "A: open" with
+       * nothing to open is a prompt that does nothing. */
+      murmur_draw_hints(r, busy ? "Working..." : empty_hint);
       return;
    }
 

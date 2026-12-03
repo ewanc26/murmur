@@ -40,7 +40,8 @@ typedef void (*murmur_row_fn)(int index, murmur_row *out, void *userdata);
 
 void murmur_rowlist_draw(murmur_render *r, murmur_surface_id surface, murmur_listnav *nav,
                          int count, murmur_row_fn row, void *userdata, bool busy,
-                         const char *empty, const char *empty_detail, const char *hint);
+                         const char *empty, const char *empty_detail, const char *hint,
+                         const char *empty_hint);
 
 #ifdef __cplusplus
 }

@@ -89,5 +89,5 @@ murmur_spaces_view_draw(murmur_spaces_view *view, const murmur_space_list *list,
    murmur_rowlist_draw(r, surface, &view->nav, list->count, space_row, (void *) list,
                        murmur_session_busy(), "No Spaces yet",
                        "Join a Space in Colibri, then press + to refresh.",
-                       "A: open   +: refresh");
+                       "A: open   +: refresh", "+: refresh");
 }
