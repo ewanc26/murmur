@@ -143,6 +143,17 @@ expect_screen(murmur_screen want, const char *what)
 
 /* --- invented data --- */
 
+/* The mockups' "now": 2026-12-03 12:00 UTC. This replaces util/clock.c in the
+ * harness (tests/Makefile leaves it out), so the ages in every frame, and the
+ * PNGs made from them, change only when the drawing does. */
+#define MOCKUP_NOW INT64_C(1796299200)
+
+int64_t
+murmur_time_now(void)
+{
+   return MOCKUP_NOW;
+}
+
 static void
 stamp(int64_t seconds_ago, char *out, size_t cap)
 {
