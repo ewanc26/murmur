@@ -18,6 +18,8 @@
 #include "cache/colibri_cache.h"
 #include "cache/session_store.h"
 #include "input/input.h"
+#include "ui/imagecache.h"
+#include "ui/imageview.h"
 #include "ui/keyboard.h"
 #include "ui/listnav.h"
 #include "ui/theme.h"
@@ -1289,6 +1291,73 @@ test_colibri_media(void)
 }
 
 static void
+test_media_drawing_helpers(void)
+{
+   begin("media: fit and sources");
+   int w = 0, h = 0;
+   murmur_image_contain_fit(400, 300, 800, 600, &w, &h);
+   CHECK(w == 400 && h == 300);
+   murmur_image_contain_fit(400, 300, 1000, 1000, &w, &h);
+   CHECK(w == 300 && h == 300);
+   murmur_image_contain_fit(400, 300, 4000, 10, &w, &h);
+   CHECK(w == 400 && h == 1);
+   murmur_image_contain_fit(400, 300, 0, 10, &w, &h);
+   CHECK(w == 0 && h == 0);
+
+   SDL_Rect crop;
+   murmur_image_cover_crop(300, 200, 1200, 1200, &crop); /* square into 3:2 */
+   CHECK(crop.x == 0 && crop.w == 1200 && crop.h == 800 && crop.y == 200);
+   murmur_image_cover_crop(200, 200, 1600, 900, &crop);  /* wide into square */
+   CHECK(crop.y == 0 && crop.h == 900 && crop.w == 900 && crop.x == 350);
+   murmur_image_cover_crop(300, 200, 600, 400, &crop);   /* same ratio: all of it */
+   CHECK(crop.x == 0 && crop.y == 0 && crop.w == 600 && crop.h == 400);
+   murmur_image_cover_crop(0, 200, 600, 400, &crop);
+   CHECK(crop.w == 0 && crop.h == 0);
+
+   murmur_attachment a;
+   memset(&a, 0, sizeof a);
+   char key[MURMUR_IMAGECACHE_URL_MAX], url[MURMUR_IMAGECACHE_URL_MAX];
+   /* From the SD cache: no link yet, nothing to fetch. */
+   snprintf(a.key, sizeof a.key, "did%%3Aplc%%3Aa a1");
+   CHECK(!murmur_media_source(&a, "thumbnail", key, sizeof key, url, sizeof url));
+
+   a.kind = MURMUR_MEDIA_IMAGE;
+   snprintf(a.url, sizeof a.url, "%s", MEDIA_URL("a1", ""));
+   snprintf(a.preview, sizeof a.preview, "%s", MEDIA_URL("a1", "&variant=timeline"));
+   CHECK(murmur_media_source(&a, "thumbnail", key, sizeof key, url, sizeof url));
+   CHECK_STR(url, MEDIA_URL("a1", "&variant=thumbnail"));
+   CHECK_STR(key, "did%3Aplc%3Aa a1 thumbnail");
+   CHECK(murmur_media_source(&a, "timeline", key, sizeof key, url, sizeof url));
+   CHECK_STR(key, "did%3Aplc%3Aa a1 timeline");
+
+   /* Not resizable: fetched as served, never with a variant. */
+   a.preview[0] = '\0';
+   CHECK(murmur_media_source(&a, "thumbnail", key, sizeof key, url, sizeof url));
+   CHECK_STR(url, MEDIA_URL("a1", ""));
+   CHECK_STR(key, "did%3Aplc%3Aa a1 as-served");
+
+   static murmur_message msg;
+   memset(&msg, 0, sizeof msg);
+   msg.attachment_count = 3;
+   msg.attachments[0] = a;
+   msg.attachments[1] = a;
+   msg.attachments[1].kind = MURMUR_MEDIA_FILE;
+   msg.attachments[2] = a;
+   msg.attachments[2].kind = MURMUR_MEDIA_GIF;
+   CHECK(murmur_imageview_count(&msg) == 2);
+   static murmur_imageview view;
+   murmur_imageview_open(&view, &msg);
+   CHECK(view.open && view.image_count == 2);
+   CHECK(view.images[1].kind == MURMUR_MEDIA_GIF);
+   murmur_imageview_close(&view);
+   CHECK(!view.open);
+   msg.attachments[0].url[0] = msg.attachments[2].url[0] = '\0';
+   CHECK(murmur_imageview_count(&msg) == 0);
+   murmur_imageview_open(&view, &msg);
+   CHECK(!view.open);
+}
+
+static void
 test_colibri_grouping(void)
 {
    begin("colibri message grouping");
@@ -1578,6 +1647,7 @@ main(int argc, char **argv)
    test_colibri_categories();
    test_colibri_messages();
    test_colibri_media();
+   test_media_drawing_helpers();
    test_colibri_grouping();
    test_colibri_routing();
    test_colibri_canonical_space();

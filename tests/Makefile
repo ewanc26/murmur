@@ -103,6 +103,9 @@ UNIT_SOURCES := \
 	$(SRC)/app/entropyview.c \
 	$(SRC)/ui/keyboard.c \
 	$(SRC)/ui/listnav.c \
+	$(SRC)/ui/imagecache.c \
+	$(SRC)/ui/imageview.c \
+	$(SRC)/net/http.c \
 	$(SRC)/ui/render.c \
 	$(SRC)/ui/theme.c \
 	$(SRC)/input/input.c \
