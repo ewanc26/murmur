@@ -190,6 +190,8 @@ draw_messages(murmur_channel_view *view, const murmur_message_list *list, const 
    const int divider_h = caption_h + m->gap;
    const bool remote = murmur_render_remote(r);
    const int64_t now = murmur_time_now();
+   int edited_w = 0;
+   murmur_text_size(r, MURMUR_FONT_CAPTION, "(edited)", &edited_w, NULL);
 
    /* Pass one lays the messages out from the bottom up; pass two draws them.
     * Two passes because whether the topmost card has a header is only known
@@ -197,6 +199,7 @@ draw_messages(murmur_channel_view *view, const murmur_message_list *list, const 
    struct slot {
       int index;
       int y, h, lines;
+      int wrap_w; /* narrower for an edited continuation, beside its note */
       bool header;
       bool divider; /* a day divider sits directly above this card */
    } slots[MURMUR_MESSAGES_MAX];
@@ -209,7 +212,10 @@ draw_messages(murmur_channel_view *view, const murmur_message_list *list, const 
       /* The GamePad as a remote shows one line per message, so it keeps every
        * handle: a line with no author is no use there. */
       const bool header = remote || !murmur_colibri_message_joins(prev, msg);
-      int lines = message_lines(r, msg, inner_w);
+      /* A continuation has no header to carry "(edited)", so the note sits
+       * beside the text and the text wraps short of it. */
+      const int wrap_w = (!header && msg->edited) ? inner_w - edited_w - pad : inner_w;
+      int lines = message_lines(r, msg, wrap_w);
       int h = pad + (header ? head_h : 0) + lines * body_h + pad;
 
       bool last = false;
@@ -230,6 +236,7 @@ draw_messages(murmur_channel_view *view, const murmur_message_list *list, const 
       slots[n].y = y;
       slots[n].h = h;
       slots[n].lines = lines;
+      slots[n].wrap_w = (header || last) ? inner_w : wrap_w;
       slots[n].header = header || last;
       slots[n].divider = false;
       n++;
@@ -252,6 +259,7 @@ draw_messages(murmur_channel_view *view, const murmur_message_list *list, const 
    if (n > 0 && !slots[n - 1].header) {
       struct slot *s = &slots[n - 1];
       s->header = true;
+      s->wrap_w = inner_w;
       s->h += head_h;
       s->y -= head_h;
       if (s->y < top) {
@@ -306,10 +314,8 @@ draw_messages(murmur_channel_view *view, const murmur_message_list *list, const 
                                  inner_w - when_w - pad, MURMUR_COLOUR_ACCENT_TEXT);
       } else if (msg->edited) {
          /* A continuation has no header line to say so; the note goes where
-          * the age would be, level with the text. */
-         int w = 0;
-         murmur_text_size(r, MURMUR_FONT_CAPTION, "(edited)", &w, NULL);
-         murmur_draw_text(r, MURMUR_FONT_CAPTION, "(edited)", rect.x + rect.w - pad - w,
+          * the age would be, level with the text, which wraps short of it. */
+         murmur_draw_text(r, MURMUR_FONT_CAPTION, "(edited)", rect.x + rect.w - pad - edited_w,
                           text_top, MURMUR_COLOUR_TEXT_DIM);
       }
 
@@ -319,7 +325,7 @@ draw_messages(murmur_channel_view *view, const murmur_message_list *list, const 
       }
       if (msg->text[0]) {
          murmur_draw_text_wrapped(r, MURMUR_FONT_BODY, msg->text, rect.x + pad, text_top,
-                                  inner_w, text_lines, MURMUR_COLOUR_TEXT);
+                                  s->wrap_w, text_lines, MURMUR_COLOUR_TEXT);
       }
       /* Attachments, forwards and link previews are a marker, never a guess,
        * as Cobalt's embeds are. */
