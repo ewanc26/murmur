@@ -1,0 +1,16 @@
+#pragma once
+
+/* Build identity, stamped by the Makefile (src/util/buildinfo_gen.h). Hosts that
+ * never ran the Makefile get "unknown" rather than a build failure. */
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+const char *murmur_version(void);        /* "0.2.0" */
+/* "v0.2.0 - build 128 - b832c46 - 2026-10-03" */
+const char *murmur_build_describe(void);
+
+#ifdef __cplusplus
+}
+#endif

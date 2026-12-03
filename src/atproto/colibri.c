@@ -1,0 +1,435 @@
+#include "atproto/colibri.h"
+
+#include <wolfram/time.h>
+
+#include <cJSON.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* --- helpers --- */
+
+static const char *
+str_field(const cJSON *obj, const char *name)
+{
+   const cJSON *item = cJSON_GetObjectItemCaseSensitive(obj, name);
+   return cJSON_IsString(item) && item->valuestring ? item->valuestring : NULL;
+}
+
+/* Copy a string into a fixed buffer. A value that does not fit is cut on a
+ * UTF-8 boundary rather than mid-sequence, so a long name never leaves a
+ * broken codepoint for the font to draw as tofu. */
+static void
+copy_str(char *out, size_t cap, const char *in)
+{
+   if (!out || cap == 0) {
+      return;
+   }
+   if (!in) {
+      out[0] = '\0';
+      return;
+   }
+   size_t n = strlen(in);
+   if (n >= cap) {
+      n = cap - 1;
+      while (n > 0 && ((unsigned char) in[n] & 0xC0) == 0x80) {
+         n--;
+      }
+   }
+   memcpy(out, in, n);
+   out[n] = '\0';
+}
+
+/* Identifiers are not cut: a truncated DID or space-ref names something else,
+ * so an entry whose identity does not fit is skipped instead. */
+static bool
+fits(const char *s, size_t cap)
+{
+   return s && strlen(s) < cap;
+}
+
+static const cJSON *
+array_field(const cJSON *root, const char *name)
+{
+   const cJSON *a = cJSON_GetObjectItemCaseSensitive(root, name);
+   return cJSON_IsArray(a) ? a : NULL;
+}
+
+/* --- reset --- */
+
+void
+murmur_space_list_reset(murmur_space_list *list)
+{
+   if (list) {
+      memset(list, 0, sizeof(*list));
+   }
+}
+
+void
+murmur_channel_list_reset(murmur_channel_list *list)
+{
+   if (list) {
+      memset(list, 0, sizeof(*list));
+   }
+}
+
+void
+murmur_message_list_reset(murmur_message_list *list)
+{
+   if (list) {
+      memset(list, 0, sizeof(*list));
+   }
+}
+
+/* --- Spaces --- */
+
+bool
+murmur_colibri_parse_spaces(const char *json, size_t len, murmur_space_list *out)
+{
+   if (!json || !out) {
+      return false;
+   }
+   cJSON *root = cJSON_ParseWithLength(json, len);
+   if (!cJSON_IsObject(root)) {
+      cJSON_Delete(root);
+      return false;
+   }
+   const cJSON *communities = array_field(root, "communities");
+   if (!communities) {
+      cJSON_Delete(root);
+      return false;
+   }
+
+   murmur_space_list_reset(out);
+   const cJSON *item;
+   cJSON_ArrayForEach(item, communities) {
+      if (out->count >= MURMUR_SPACES_MAX) {
+         break;
+      }
+      const char *did = str_field(item, "did");
+      const char *name = str_field(item, "name");
+      if (!fits(did, MURMUR_ACTOR_DID_MAX) || !name) {
+         continue;
+      }
+      murmur_space *s = &out->items[out->count++];
+      copy_str(s->did, sizeof(s->did), did);
+      copy_str(s->name, sizeof(s->name), name);
+      copy_str(s->handle, sizeof(s->handle), str_field(item, "handle"));
+      copy_str(s->managing_app, sizeof(s->managing_app), str_field(item, "managingApp"));
+   }
+
+   /* Joined Spaces whose AppView did not answer carry only a DID. They stay
+    * in the list, named by DID, so the person can see they exist. */
+   const cJSON *unavailable = array_field(root, "unavailable");
+   if (unavailable) {
+      cJSON_ArrayForEach(item, unavailable) {
+         if (out->count >= MURMUR_SPACES_MAX) {
+            break;
+         }
+         const char *did = str_field(item, "did");
+         if (!fits(did, MURMUR_ACTOR_DID_MAX)) {
+            continue;
+         }
+         murmur_space *s = &out->items[out->count++];
+         copy_str(s->did, sizeof(s->did), did);
+         copy_str(s->name, sizeof(s->name), did);
+         copy_str(s->managing_app, sizeof(s->managing_app), str_field(item, "managingApp"));
+         s->unavailable = true;
+      }
+   }
+
+   cJSON_Delete(root);
+   return true;
+}
+
+/* --- Channels --- */
+
+bool
+murmur_colibri_parse_channels(const char *json, size_t len, const char *community,
+                              murmur_channel_list *out)
+{
+   if (!json || !out) {
+      return false;
+   }
+   cJSON *root = cJSON_ParseWithLength(json, len);
+   const cJSON *channels = cJSON_IsObject(root) ? array_field(root, "channels") : NULL;
+   if (!channels) {
+      cJSON_Delete(root);
+      return false;
+   }
+
+   murmur_channel_list_reset(out);
+   copy_str(out->community, sizeof(out->community), community);
+   const cJSON *item;
+   cJSON_ArrayForEach(item, channels) {
+      if (out->count >= MURMUR_CHANNELS_MAX) {
+         break;
+      }
+      const char *space = str_field(item, "space");
+      const char *name = str_field(item, "name");
+      const char *type = str_field(item, "type");
+      if (!fits(space, MURMUR_SPACE_REF_MAX) || !name) {
+         continue;
+      }
+      murmur_channel *c = &out->items[out->count];
+      if (!murmur_colibri_canonical_space(space, c->space, sizeof(c->space))) {
+         continue;
+      }
+      out->count++;
+      copy_str(c->name, sizeof(c->name), name);
+      copy_str(c->topic, sizeof(c->topic), str_field(item, "description"));
+      c->text = type && strcmp(type, MURMUR_NSID_CHANNEL_TEXT) == 0;
+   }
+
+   cJSON_Delete(root);
+   return true;
+}
+
+/* --- Messages --- */
+
+static bool
+nonempty_array(const cJSON *obj, const char *name)
+{
+   const cJSON *a = cJSON_GetObjectItemCaseSensitive(obj, name);
+   return cJSON_IsArray(a) && cJSON_GetArraySize(a) > 0;
+}
+
+static bool
+flatten_message(const cJSON *item, int64_t now, murmur_message *m)
+{
+   const char *uri = str_field(item, "uri");
+   const char *created = str_field(item, "createdAt");
+   const cJSON *author = cJSON_GetObjectItemCaseSensitive(item, "author");
+   const char *did = cJSON_IsObject(author) ? str_field(author, "did") : NULL;
+   if (!fits(uri, MURMUR_URI_MAX) || !created || !fits(did, MURMUR_ACTOR_DID_MAX)) {
+      return false;
+   }
+
+   memset(m, 0, sizeof(*m));
+   copy_str(m->uri, sizeof(m->uri), uri);
+   copy_str(m->rkey, sizeof(m->rkey), str_field(item, "rkey"));
+   copy_str(m->author_did, sizeof(m->author_did), did);
+   copy_str(m->author_handle, sizeof(m->author_handle), str_field(author, "handle"));
+   const char *display = str_field(author, "displayName");
+   copy_str(m->author_name, sizeof(m->author_name),
+            (display && display[0]) ? display : m->author_handle);
+   copy_str(m->text, sizeof(m->text), str_field(item, "text"));
+   copy_str(m->created_at, sizeof(m->created_at), created);
+
+   /* An unparseable stamp shows no age rather than a wrong one, as Cobalt's
+    * feed does. */
+   int64_t epoch = 0;
+   if (wf_time_parse_rfc3339(created, &epoch) == WF_OK) {
+      m->created = epoch;
+      wf_time_relative(epoch, now, m->age, sizeof(m->age));
+   }
+
+   m->edited = str_field(item, "updatedAt") != NULL;
+   m->has_extra = nonempty_array(item, "attachments") || nonempty_array(item, "embeds") ||
+                  cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(item, "forward"));
+   return true;
+}
+
+bool
+murmur_colibri_parse_messages(const char *json, size_t len, const char *channel, int64_t now,
+                              murmur_message_list *out)
+{
+   if (!json || !out) {
+      return false;
+   }
+   cJSON *root = cJSON_ParseWithLength(json, len);
+   const cJSON *messages = cJSON_IsObject(root) ? array_field(root, "messages") : NULL;
+   if (!messages) {
+      cJSON_Delete(root);
+      return false;
+   }
+
+   murmur_message_list_reset(out);
+   if (!murmur_colibri_canonical_space(channel, out->channel, sizeof(out->channel))) {
+      cJSON_Delete(root);
+      return false;
+   }
+
+   /* Served newest first. Keep the newest MESSAGES_MAX, then reverse, so the
+    * newest ends up at the bottom of the screen. */
+   const cJSON *item;
+   cJSON_ArrayForEach(item, messages) {
+      if (out->count >= MURMUR_MESSAGES_MAX) {
+         break;
+      }
+      if (flatten_message(item, now, &out->items[out->count])) {
+         out->count++;
+      }
+   }
+   for (int i = 0, j = out->count - 1; i < j; i++, j--) {
+      murmur_message tmp = out->items[i];
+      out->items[i] = out->items[j];
+      out->items[j] = tmp;
+   }
+
+   cJSON_Delete(root);
+   return true;
+}
+
+bool
+murmur_message_list_same_channel(const murmur_message_list *a, const char *channel)
+{
+   char canon[MURMUR_SPACE_REF_MAX];
+   return a && channel && murmur_colibri_canonical_space(channel, canon, sizeof(canon)) &&
+          strcmp(a->channel, canon) == 0;
+}
+
+/* --- sending --- */
+
+murmur_host_mode
+murmur_colibri_parse_host_mode(const char *json, size_t len)
+{
+   if (!json) {
+      return MURMUR_HOST_UNKNOWN;
+   }
+   cJSON *root = cJSON_ParseWithLength(json, len);
+   const char *mode = cJSON_IsObject(root) ? str_field(root, "mode") : NULL;
+   murmur_host_mode out = MURMUR_HOST_UNKNOWN;
+   if (mode) {
+      if (strcmp(mode, "native") == 0) {
+         out = MURMUR_HOST_NATIVE;
+      } else if (strcmp(mode, "polyfill") == 0) {
+         out = MURMUR_HOST_POLYFILL;
+      } else if (strcmp(mode, "migrating") == 0) {
+         out = MURMUR_HOST_MIGRATING;
+      }
+   }
+   cJSON_Delete(root);
+   return out;
+}
+
+bool
+murmur_colibri_send_via_pds(murmur_host_mode mode)
+{
+   return mode != MURMUR_HOST_POLYFILL && mode != MURMUR_HOST_MIGRATING;
+}
+
+bool
+murmur_colibri_host_mismatch(const char *error, long http_status)
+{
+   if (http_status == 501) {
+      return true;
+   }
+   return error && (strcmp(error, "RepoNotHosted") == 0 ||
+                    strcmp(error, "MethodNotImplemented") == 0 ||
+                    strcmp(error, "SpacesUnsupported") == 0);
+}
+
+#define SPACE_PREFIX "at:space/"
+#define LEGACY_PREFIX "at://"
+
+bool
+murmur_colibri_canonical_space(const char *in, char *out, size_t cap)
+{
+   if (!out || cap == 0) {
+      return false;
+   }
+   out[0] = '\0';
+   if (!in) {
+      return true;
+   }
+
+   /* at://<authority>/space/<rest>, with <rest> of 2 or 5 non-empty segments,
+    * becomes at:space/<authority>/<rest>. Anything else is left alone. */
+   const size_t lp = strlen(LEGACY_PREFIX);
+   if (strncmp(in, LEGACY_PREFIX, lp) == 0) {
+      const char *authority = in + lp;
+      const char *slash = strchr(authority, '/');
+      if (slash && slash > authority && strncmp(slash, "/space/", 7) == 0) {
+         const char *rest = slash + 7;
+         int segments = 1;
+         bool empty = rest[0] == '\0' || rest[0] == '/';
+         for (const char *p = rest; *p; p++) {
+            if (*p == '/') {
+               segments++;
+               if (p[1] == '\0' || p[1] == '/') {
+                  empty = true;
+               }
+            }
+         }
+         if (!empty && (segments == 2 || segments == 5)) {
+            const int n = snprintf(out, cap, "%s%.*s/%s", SPACE_PREFIX,
+                                   (int) (slash - authority), authority, rest);
+            return n >= 0 && (size_t) n < cap;
+         }
+      }
+   }
+
+   const size_t n = strlen(in);
+   if (n >= cap) {
+      return false;
+   }
+   memcpy(out, in, n + 1);
+   return true;
+}
+
+bool
+murmur_colibri_text_valid(const char *text)
+{
+   if (!text) {
+      return false;
+   }
+   const size_t n = strlen(text);
+   if (n == 0 || n > MURMUR_MESSAGE_TEXT_MAX - 1) {
+      return false;
+   }
+   for (size_t i = 0; i < n; i++) {
+      if (text[i] != ' ' && text[i] != '\t' && text[i] != '\n' && text[i] != '\r') {
+         return true;
+      }
+   }
+   return false;
+}
+
+char *
+murmur_colibri_send_body(bool via_pds, const char *channel, const char *repo, const char *rkey,
+                         const char *text, const char *created_at)
+{
+   if (!channel || !channel[0] || !rkey || !rkey[0] || !murmur_colibri_text_valid(text) ||
+       !created_at || (via_pds && (!repo || !repo[0]))) {
+      return NULL;
+   }
+
+   cJSON *root = cJSON_CreateObject();
+   cJSON *record = cJSON_CreateObject();
+   if (!root || !record) {
+      cJSON_Delete(root);
+      cJSON_Delete(record);
+      return NULL;
+   }
+   cJSON_AddStringToObject(record, "$type", MURMUR_NSID_MESSAGE);
+   cJSON_AddStringToObject(record, "text", text);
+   cJSON_AddStringToObject(record, "createdAt", created_at);
+   cJSON_AddStringToObject(root, "space", channel);
+
+   if (via_pds) {
+      cJSON_AddStringToObject(root, "repo", repo);
+      cJSON_AddStringToObject(root, "collection", MURMUR_NSID_MESSAGE);
+      cJSON_AddStringToObject(root, "rkey", rkey);
+      cJSON_AddItemToObject(root, "record", record);
+   } else {
+      cJSON *writes = cJSON_AddArrayToObject(root, "writes");
+      cJSON *create = cJSON_CreateObject();
+      if (!writes || !create) {
+         cJSON_Delete(create);
+         cJSON_Delete(record);
+         cJSON_Delete(root);
+         return NULL;
+      }
+      cJSON_AddStringToObject(create, "$type", MURMUR_NSID_POLYFILL_WRITES "#create");
+      cJSON_AddStringToObject(create, "collection", MURMUR_NSID_MESSAGE);
+      cJSON_AddStringToObject(create, "rkey", rkey);
+      cJSON_AddItemToObject(create, "value", record);
+      cJSON_AddItemToArray(writes, create);
+   }
+
+   char *body = cJSON_PrintUnformatted(root);
+   cJSON_Delete(root);
+   return body;
+}
