@@ -70,7 +70,7 @@ The Space's channels, each with its topic. A opens a text channel; + refreshes. 
 
 ![A channel on the TV](mockups/channel-tv.png)
 
-The channel's recent messages, newest at the bottom. Each one shows who wrote it, their handle and how long ago. Your own messages are drawn slightly lighter, so you can find them. A message that carries an attachment, a forward or a link preview says so instead of showing it.
+The channel's recent messages, newest at the bottom. Each one shows who wrote it, their handle and how long ago. Your own messages have a pale bar down their left edge, so you can find them. A message that carries an attachment, a forward or a link preview says so instead of showing it.
 
 - **Up/Down**, or dragging, moves back through the messages Murmur holds and forward again.
 ![Writing a message: the keys on the GamePad](mockups/compose-drc.png)
