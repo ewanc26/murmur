@@ -1,0 +1,331 @@
+# AGENTS.md
+
+Guidance for AI coding agents working in **murmur**.
+
+— Murmur
+
+**Murmur** is a native Wii U homebrew client for [Colibri](https://colibri.social), group chat on the AT Protocol (Spaces, their channels, and the messages in each). It targets the Aroma homebrew environment and is built with devkitPro/WUT and SDL2.
+
+Murmur is built from **Cobalt** (`ewanc26/cobalt`, the Wii U Bluesky client), not beside it. Sign-in, the entropy seed, the worker thread, the renderer, the keyboard, list navigation and the two-screen layout are Cobalt's code, renamed. When a problem here looks like one Cobalt has already solved, read Cobalt first and copy its solution; Cobalt's AGENTS.md §13 explains most of what this file keeps.
+
+If something here conflicts with the code, the code wins. Update this file to match.
+
+---
+
+## 1. Project Intent
+
+- Give Wii U owners with Aroma a native way to read and write in Colibri Spaces.
+- Ship something that works on the real console. Cemu is a pre-check; acceptance is the console. Hardware results come from Ewan only.
+- Name: a murmur is a quiet conversation, and a murmuration a flock moving together, which suits group chat on a client named after Cobalt's sibling. The stack's mineral names are Cobalt's line; Murmur is deliberately not one.
+
+## 2. Scope
+
+v0.1 is: sign in (app password, or a Wolfram OAuth node), the first-run entropy seed, the Spaces list, a Space's channels, a channel's recent messages (newest at the bottom, author handle and age), sending a message from Murmur's keyboard, TV + GamePad with D-pad, stick and touch, and an SD card cache of Spaces, channels and recent messages.
+
+Out of scope until someone decides otherwise: voice, DMs, moderation, notifications, search, reactions, embeds and attachments (shown as a marker), uploads, themes, and paging further back than the first page of messages.
+
+## 3. Target Platform & Toolchain
+
+- **Hardware:** Nintendo Wii U (Espresso tri-core PowerPC CPU, Latte GPU).
+- **Homebrew environment:** [Aroma](https://aroma.foryour.cafe/) — the current, actively maintained Wii U CFW/homebrew environment (successor to Tiramisu). Do not target the old Homebrew Launcher/ELF flow; Aroma + RPX/WUHB is the supported path.
+- **Toolchain:** devkitPro + **WUT** (Wii U Toolchain), installed via devkitPro's `pacman`. Executables are built as `.rpx` (native Wii U executable format, a modified ELF) and packaged as `.wuhb` for distribution via the Homebrew App Store / Aroma's Wii U Menu integration.
+- **Build system:** devkitPro Makefiles (the de facto standard for WUT projects) with `wut_create_rpx`/`wuhbtool` for packaging. CMake is an acceptable alternative if it simplifies dependency management, but don't mix build systems within the repo.
+- **Iteration target:** Cemu for fast local iteration and screenshot/UI validation, real hardware for acceptance. Cemu's networking, timing, and GX2 behavior diverge from a real console's — don't treat "works in Cemu" as "works on console" for anything networking-, threading-, or GamePad-timing-sensitive; those still need a real-hardware pass before a milestone is considered done. Expect the hardware deploy loop (build → copy to SD or push via Aroma's FTP server → run on console) to be slower than Cemu's; budget for that. Lean on liberal logging (see §9) so each hardware run still counts even with Cemu catching the obvious mistakes first.
+- **Key WUT headers/subsystems you'll touch:**
+  - `coreinit` — core OS functions, threading, memory.
+  - `proc_ui`/`ProcUI` — process lifecycle; **must** be handled correctly or the app won't back out to the Wii U Menu cleanly.
+  - `vpad` — GamePad input (buttons, touch screen, stylus).
+  - `padscore` — Wii Remote/Pro Controller input, if supported as a secondary input method.
+  - `nsysnet` / BSD-style sockets — networking.
+  - `nn::ac` — network/account configuration status (confirm the console actually has a network connection before making requests).
+  - `sysapp` — for launching system applications/returning to the menu if needed.
+  - `gx2` — graphics; likely used indirectly via SDL2 rather than directly (see §6).
+
+**Important platform quirk:** Aroma intercepts the HOME button before it reaches homebrew applications — `VPAD_BUTTON_HOME` will not arrive in Murmur's input handling. Do not build exit/pause flows that assume you can catch HOME; use `ProcUI`'s foreground/background/exit callbacks instead, and provide an in-app way to quit (e.g. a menu option or dedicated button combo).
+
+## 4. Repository Structure
+
+```
+murmur/
+├── src/
+│   ├── main.c            entry point, frame loop, lifecycle events
+│   ├── app/              screens: home, sign-in, entropy, spaces_view, channels_view, channel_view, diagnostics
+│   ├── ui/               renderer, theme, keyboard, listnav, rowlist, popup
+│   ├── input/            VPAD/KPAD/touch
+│   ├── net/              nn::ac status only
+│   ├── atproto/          session (Cobalt's), colibri.c (pure parsing and bodies), session_colibri.c (the jobs)
+│   ├── cache/            session_store.c (Cobalt's), colibri_cache.c
+│   └── util/             log, paths, rng, entropy, clock, buildinfo
+├── tests/                host sweep, link check, unit tests
+├── tools/                cacert fetch, asset generator, checks, release scripts
+└── romfs/                fonts and the trust store
+```
+
+## 5. UI
+
+Cobalt's rules apply unchanged: every screen lays itself out per surface, `murmur_render_set_role()` marks the TV as `READER`, the GamePad as `REMOTE` in split play and `FULL` in Off-TV Play, and there is no second set of screens. Lists use `murmur_listnav` and draw through `ui/rowlist.c` (`murmur_rowlist_draw`), which every Murmur list screen shares; do not copy its row drawing into a screen. A list screen calls `murmur_listnav_move` first and `murmur_listnav_follow` last. Touch drags scroll lists through `murmur_input_drag_list`.
+
+`app/channel_view.c` is modelled on Cobalt's `app/chat_thread.c`: messages are held oldest-first and drawn up from the bottom, `offset` counts messages skipped from the newest end, and the draft survives a failed send.
+
+## 6. Colibri
+
+All XRPC, OAuth and crypto go through Wolfram. Colibri's lexicons (`social.colibri.beta.*`, from `colibri-social/api`, `packages/lexicons`) are not in Wolfram, so `src/atproto/colibri.h` names the NSIDs it uses and nothing else. Do not invent an NSID; take any new one from that repository and flag that Wolfram lacks it.
+
+- **Reads go to Colibri's AppView**, `did:web:api.colibri.social#colibri_appview`, through the PDS with `wf_xrpc_client_set_proxy`. `call()` in `session_colibri.c` sets the proxy only for the AppView route and always clears it afterwards, so a later PDS call cannot inherit it. Wolfram's own Spaces credential path is a compile error on console builds (`WOLFRAM_BUILD_SPACES`), which is why reads do not use it.
+- **Writes follow Colibri's own client** (`packages/app/src/data/polyfill/host-mode.ts`, `transport.ts`): ask `polyfill.getStatus`; `polyfill` and `migrating` write with `polyfill.applyWrites` on the AppView, and everything else, including an unknown mode or a failed status call, writes with `com.atproto.space.createRecord` on the PDS. On a host-mismatch answer (`RepoNotHosted`, `MethodNotImplemented`, `SpacesUnsupported`, HTTP 501) refresh the mode and retry once on the other host.
+- **The record key is a TID minted on the console** (`wf_tid_now`) before the first attempt, so the retry writes the same record. Do not let the server choose it.
+- **Space references are canonicalised** to `at:space/...` (`murmur_colibri_canonical_space`) wherever one enters: parsed channels and messages, and at `begin_messages`/`begin_send`. Colibri may serve the legacy `at://<did>/space/...` form, and Wolfram parses only the canonical one.
+- **Responses are flattened once, on the worker**, into the fixed-size structs in `colibri.h`. Drawing touches only `char` arrays. Entries missing a required field are skipped, never guessed.
+- **OAuth is a known risk.** Colibri's web client requests its own permission sets. A Wolfram OAuth-node session may not carry them, and the node may not forward `atproto-proxy`. Do not claim OAuth works with Colibri until Ewan has seen it work.
+
+## 7. The cache
+
+`src/cache/colibri_cache.c` writes Spaces, each Space's channels and each channel's recent messages as small JSON files in the data root (`colibri-spaces.json`, `colibri-ch-<fnv>.json`, `colibri-msg-<fnv>.json`). Each file records a version, the account DID and its key; any mismatch is a miss, so one account never sees another's cache. Writes go to a temporary file and are renamed. The `begin_*` calls preload from the cache under the session lock, then fetch. Sign-out clears every `colibri-*` file after the session.
+
+## 8. Coding Conventions
+
+- Language: C-first, with C++ acceptable where it meaningfully reduces boilerplate (especially RAII for WUT resource cleanup). Keep C translation units under the existing `src/` module tree and place new C++ translation units only in top-level `cpp/`; the Makefile keeps `SOURCES` and `CPPSOURCES` separate. Don't mix idioms gratuitously within a single file.
+- Match the WUT ecosystem's general style: snake_case for functions/variables, explicit resource cleanup (`OSScreen`/GX2/SDL objects freed on every exit path, including error paths — the Wii U does not forgive a leaked GX2 context the way a desktop OS forgives a leaked file handle).
+- Every `ProcUI` foreground/background transition must be handled — don't assume the app stays foregrounded for its whole lifetime; the OS can background it (e.g. HOME menu overlays even though the button press itself isn't delivered to the app the same way).
+- Log liberally during development (to console via any available debug output, or to a log file on SD) since on-device debugging is much harder than on a desktop target. Strip or gate verbose logging behind a debug build flag before release builds.
+- No dynamic memory allocation inside per-frame render/input loops where avoidable — allocate once, reuse buffers. The Wii U's memory model is more forgiving than the Wii's but still nowhere near desktop-class.
+
+### Commits
+
+Murmur follows the same commit conventions as Wolfram and Cobalt (see that repo's `CONTRIBUTING.md`), so the two read as one body of work rather than two houses' styles:
+
+- **`type(scope): description`.** Types in use across both repos: `feat`, `fix`, `docs`, `test`, `refactor`, `style`, `build`, `chore`. The scope is the module — `atproto`, `ui`, `app`, `net`, `cache`, `util`, `input`, `build`, `tests` — and is dropped when a change genuinely spans the repo (`docs: …`, `chore: …`). Description in lowercase, imperative, no trailing full stop.
+- **Keep each commit to one module or concern**, on a feature branch.
+- **Honest attribution.** Commit trailers must accurately reflect who/what did the work — a `Co-Authored-By:`, `Claude-Session:`, or `Generated with …` trailer is fine when an AI agent materially contributed, and human co-authors get the standard `Co-authored-by:` trailer too. Don't add trailers for contributors who weren't involved, and don't strip real ones — check the message reflects reality before committing.
+
+## 9. Testing & Verification
+
+- `make test` (= `make -C tests all`) runs the compile sweep with and without Wolfram, the link check against a host Wolfram build, and the unit tests. CI also runs `tools/check-shared-logic.sh` and builds the WUHB with devkitPPC.
+- Unit-test every pure function in `atproto/colibri.c` and `cache/colibri_cache.c` when you change it. Nothing that talks to Colibri is tested on the host: there is no mock of Colibri's AppView.
+- Cemu needs `otp.bin` and `seeprom.bin` to go online at all. Without them Murmur waits at the network gate; that is not a Murmur bug.
+- State exactly what ran and where. Every network flow needs a console pass before it counts as working; file those as `needs-owner` issues.
+
+## 10. Decisions Already Made (keep this current)
+
+These are Cobalt's, and hold here because the code is Cobalt's. Where they mention Cobalt-only features (images, feeds, labels), the reasoning still applies to Murmur's equivalents.
+
+### SDL2 owns ProcUI — do not drive it yourself
+
+The Wii U SDL2 port drives ProcUI internally: `WIIU_VideoInit` calls `ProcUIInitEx` and registers the save/acquire/release callbacks, `WIIU_PumpEvents` calls `ProcUIProcessMessages` and turns the result into `SDL_QUIT` and the `SDL_APP_*` lifecycle events, and `WIIU_VideoQuit` calls `ProcUIShutdown`. (Verified against the symbols in `libSDL2.a`'s `SDL_wiiuvideo.o`.)
+
+So Cobalt must **not** call `ProcUIInit`/`ProcUIProcessMessages`/`ProcUIShutdown`. Two consumers of one message queue means whichever loop runs first eats the foreground-release notifications the other needs — a fast route to an app that will not return to the Wii U Menu. §9's "handle every foreground/background transition" is satisfied by handling `SDL_APP_WILLENTERBACKGROUND` / `SDL_APP_DIDENTERFOREGROUND` in `src/main.c`. Textures do not survive a foreground release, so the text caches are flushed on re-acquire.
+
+### wut owns nn::ac — do not initialise or finalise it
+
+`__init_wut_socket` (linked in as soon as anything references sockets, which curl does) runs `socket_lib_init()`, `AddDevice()`, `ACInitialize()` and `ACConnectAsync()`. `__fini_wut_socket` calls `ACClose()` and `ACFinalize()` at exit.
+
+`src/net/net.c` therefore only *queries* AC and uses synchronous `ACConnect()` as a fallback for wut's async connect not having landed yet. Calling `ACInitialize`/`ACFinalize` here would double-finalize against wut's own teardown.
+
+### Wolfram is required for release builds
+
+Cobalt's Makefile emits a loud  on plain `make` when Wolfram is absent, but `make bundle` hard-fails. A release build without Wolfram is not a supported configuration: every ATProto call fails silently at runtime, and the resulting `.wuhb` is indistinguishable from a working build until a user tries to sign in. `tools/publish.sh` and CI both verify `libwolfram.a` in the linker map before publishing. Do not bypass these checks.
+
+### The Wii U has no usable CSPRNG — everything unpredictable fails closed
+
+devkitPro's mbedTLS for Wii U does define `mbedtls_hardware_poll`, so seeding a DRBG from it compiles and runs. The package source (`wut-packages/mbedtls/mbedtls-2.28.8.patch`) shows it is, per byte:
+
+```c
+srand(OSGetSystemTick());
+output[i] = rand() & 0xff;
+```
+
+and the `PKGBUILD` enables `MBEDTLS_NO_PLATFORM_ENTROPY`, so that is the **only** source in the pool — nothing sits behind it. Every draw from `mbedtls_entropy_func()` on this console is a function of the tick counter.
+
+It also cannot be replaced at link time. The patch puts the function in `library/entropy.c`, the same translation unit that registers it in `mbedtls_entropy_init()`, so a competing definition collides and `ld --wrap` does not redirect an intra-unit reference. This was checked before designing around it.
+
+Three consumers were affected, and all three now fail closed:
+
+- **Wolfram's P-256 signing and key generation.** Wolfram already refuses this class of entropy on the Wii; `src/crypto/wiiu_random.c` does the same on Wii U until the application provisions 64 real bytes via `wf_wiiu_set_entropy_seed()`.
+- **libcurl's TLS handshake** — client randoms and ephemeral key agreement for every HTTPS request. curl holds its own mbedTLS entropy context, so Wolfram's seed did not reach it. Fixed via `wf_xrpc_client_set_tls_rng()` (added to Wolfram for this), which installs `CURLOPT_SSL_CTX_FUNCTION` and calls `mbedtls_ssl_conf_rng()` on the config curl hands the callback. curl runs that callback after its own `mbedtls_ssl_conf_rng()` and before `mbedtls_ssl_setup()`, so ours covers the whole handshake — verified against curl 8.7.1, which is what `wiiu-curl` ships.
+- **The credential store's device key and CTR nonces** (`src/cache/session_store.c`). A device key drawn from the tick counter is recoverable from the console's uptime when the file was created, and a repeated CTR nonce leaks the XOR of two saved sessions.
+
+All three draw from one seed file. `src/util/rng.c` is Cobalt's own CTR-DRBG, seeded from it and never from `mbedtls_entropy_func()`; `provision_entropy()` in `src/atproto/atproto.c` seeds both it and Wolfram, then rotates.
+
+**First-run seed from touch input.** A `.wuhb` installed from a GitHub release or the Homebrew App Store has no `entropy.bin`, and a seed inside the download would be the same for every console. So when the file is absent, `murmur_app_create` opens the Set up screen (`src/app/entropyview.c`) and the person scribbles on the GamePad. `src/util/entropy_gather.c` hashes touch positions and tick timing, credits a sample only per 4 pixels of movement, and needs 400 samples across 48 distinct 32x32 panel cells, so one-spot scribbling does not count. Device bytes (tick counter, time) are mixed in but earn no credit. It then saves the seed and asks for a restart, rather than starting the generators a second time mid-run. Rules: never log seed bytes; never replace a damaged (wrong-size) file silently, only create one when the file is absent; do not claim an entropy figure, because the amount a stroke carries on this panel has not been measured, and `make bundle` stays the preferred way. A seed file that already exists is never touched by this path.
+
+Consequences to design around:
+- **A missing seed disables networking.** This is a deliberate change from the earlier "not fatal" position, which was written believing curl's TLS was independent of the seed — it is not. `murmur_session_init()` reports a `no entropy seed` blocker and the sign-in screen refuses. Cobalt could complete a handshake in that state and it would look entirely normal to the user, which is exactly why it must not.
+- **Seed provisioning follows Channel Blue** rather than inventing a second scheme. `make bundle` generates a fresh 64-byte seed with `openssl rand` into `dist/wiiu/apps/cobalt/entropy.bin`; the app reads it from `sd:/wiiu/apps/cobalt/entropy.bin` and on every boot does load → seed both DRBGs → rotate → save → commit. The ordering is load-bearing: both DRBGs are deterministic, so booting twice on one seed regenerates identical key material *and* identical TLS client randoms, and the commit is withheld unless the replacement actually reached the card.
+- The seed is **not distributable**. One per installation; `.gitignore` blocks `entropy.bin` and `dist/`.
+- **Cobalt now requires a Wolfram with `wf_xrpc_client_set_tls_rng()`.** An older checkout will fail to compile rather than silently building without the fix, which is the right way round.
+- **Worth reporting upstream.** The poll affects every Wii U homebrew using mbedTLS, not just Cobalt. No devkitPro issue for it was found. An honest upstream fix may have to be "fail" rather than "return tick bytes", since no PowerPC-reachable hardware RNG is documented for this console — IOSU gatekeeps the crypto hardware. Note that is *not found*, not *proven absent*; the WiiUBrew `/dev/crypto` page could not be read while checking.
+
+### Font
+
+`romfs/font.ttf` is **M PLUS Rounded 1c Medium** (OFL-1.1, text in `romfs/OFL.txt`): a rounded face close to the Wii U menu's, with Japanese built in. Murmur uses bundled fonts only, never the console's system fonts. `romfs/fallback.ttf` is Noto Emoji (monochrome, OFL-1.1) and covers codepoints it lacks (emoji); see `romfs/FONTS.md`.
+
+### Asset paths are probed, not assumed
+
+`src/util/paths.c` probes candidate content roots for a `content.marker` sentinel and logs every probe, so a failure to find assets on hardware shows up as an explicit list of what was tried rather than a bare "font load failed". `/vol/content` (WUHB) and the SD app directory (bare RPX) are both covered.
+
+### Logging
+
+`src/util/log.c` fans out to every sink wut offers — Cafe OS, UDP on port 4405, Aroma's LoggingModule, and `sd:/wiiu/apps/cobalt/cobalt.log` (flushed per line so it survives a hang). Given there is no emulator, `nc -ul 4405` from a PC on the same LAN is the fastest debug loop available.
+
+### The trust store is fetched at build time, not committed
+
+devkitPro's `wiiu-curl` is built against mbedTLS and the Wii U has no system certificate store behind it, so without an explicit `CURLOPT_CAINFO` every HTTPS request fails verification. This is the first thing that blocks §12's step 2, and it is not obvious from the failure: curl reports it as a connection error, which reads as a network problem.
+
+`make` therefore runs `tools/fetch_cacert.sh` into `romfs/cacert.pem`, and `src/atproto/session.c` hands that path to `wf_xrpc_client_set_ca_bundle()`. The bundle is git-ignored on purpose — the Mozilla set expires, and a stale copy committed to the repo would fail on console months later looking like a network bug. `make cacert` forces a refresh. An offline build is not a hard failure: it produces a working RPX that simply cannot reach a PDS, and the diagnostics screen reports the trust store as missing.
+
+`tools/publish.sh` refuses to tag-publish without a fresh store: it checks `romfs/cacert.pem` with `tools/fetch_cacert.sh --check` (present, at least 20 certificates, not older than 30 days), re-fetches when it is stale or missing, and re-checks after `make bundle` — so a release cannot ship a bundle that fails on a console as a network bug. The diagnostics screen also prints the fetch client's own state (`murmur_http_reason()`), which names a missing store, a missing handshake RNG or a not-initialised client next to the trust-store line.
+
+A trust store fixes certificate *verification* only. Handshake *randomness* is a separate problem on this platform and is dealt with in the entropy section above — both have to be right before the transport is worth trusting.
+
+### Network I/O runs on a worker thread
+
+Wolfram's transport is blocking libcurl. A sign-in against a cold PDS is several seconds of DNS, TLS handshake and server-side password hashing. Doing that on the frame loop would stop the app pumping SDL events — and since SDL owns ProcUI here, a stalled event pump is a stalled ProcUI message queue, i.e. a console sitting on a frozen frame that will not return to the Wii U Menu.
+
+`src/atproto/session.c` therefore owns an SDL worker thread (the jobs themselves are in `session_auth.c`, `session_read.c`, `session_profile.c`, `session_lists.c` and `session_post.c`, sharing `session_internal.h`) with a one-job-at-a-time handoff: the UI submits a request, keeps drawing, and calls `murmur_session_poll()` each frame for the result. If `SDL_CreateThread` fails, requests fall back to running synchronously on the caller — functional, but visibly stalling — and the diagnostics screen reports which mode is live, because "slow" and "hung" look identical from the couch otherwise.
+
+Any future network call belongs behind the same job mechanism. Adding a synchronous one anywhere on the frame path reintroduces the freeze.
+
+### The session layer drives `wf_agent`
+
+It briefly did not. `wf_agent` is the ergonomic entry point but it is opaque, and on a console with no system trust store and no usable entropy source its settings were unreachable — so the first cut composed `wf_session` by hand instead. That was a workaround, and it capped the client at whatever could be rebuilt call by call.
+
+Both gaps were closed in Wolfram rather than around it (§8: extend the shared SDK, do not fork it), so `src/atproto/session.c` now uses `wf_agent` with `wf_agent_set_ca_bundle()` and `wf_agent_set_tls_rng()`. Three things came with that and are worth knowing before changing it:
+
+- The agent installs **its own** transparent refresh-and-retry. Cobalt's hand-rolled refresh handler is gone; do not add another.
+- `wf_agent_login()` re-points the client at the account's real PDS from `didDoc#atproto_pds`. Cobalt no longer does this itself.
+- Because refreshes happen inside a request, `publish_session()` reads credentials back **out of** the agent and runs after every job, not just after sign-in. A channel fetch can rotate the tokens.
+
+Still worth fixing in Wolfram:
+
+- **`wf_session_login` returns a bare `wf_status`.** Fixed in part: `wf_agent_last_error` now also reports the session client's envelope, and Cobalt prepends it ("Server said: ...") to failed sign-in messages.
+- **`struct wf_agent` is defined twice**, in `agent.c` and `_internal.h`, hand-synced. If they drift, translation units disagree about field offsets with no diagnostic.
+
+### Credentials are stored encrypted, and that is worth less than it sounds
+
+`src/cache/session_store.c` persists the session as AES-256-CTR under a 32-byte `device.key` generated per installation, satisfying §7's "encrypted or at minimum not in plaintext". Sign-out overwrites both files before unlinking so the tokens are not left in free clusters on the card.
+
+Do not oversell it in the README or anywhere else. The key lives beside the file it protects, because the Wii U gives homebrew no keystore and no per-title secret to bind to. It defends against incidental exposure — a log, a screenshot, a stray copy of `session.dat` — and against nothing at all once someone has the whole card. If a future decision depends on this being real at-rest encryption, that decision is wrong.
+
+### Text entry is Cobalt's own keyboard, not swkbd
+
+`src/ui/keyboard.c` draws a QWERTY grid rather than calling the system software keyboard. swkbd is a C++ `nn::` API that composites itself into the app's GX2 render passes, and Cobalt only reaches GX2 through SDL2 — driving it would mean punching through the abstraction everything else is built on. §11 already flagged the swkbd overlay as slow and a GamePad touch keyboard as the faster option, so this is that.
+
+It obeys §5's two-input rule by construction: touch on the GamePad, and a focus moved by D-pad or stick for someone on a Pro Controller. B is backspace; leaving a field is the Cancel key.
+
+A field that takes line breaks passes `multiline` to `murmur_keyboard_open()`: the function row then carries **Ret**, paid for by a narrower space bar so both rows span the same 19 grid units and no other key changes size. Only a post's text is multiline — a handle, password, search query, chat message and image description are one line. The text renderer breaks on `\n` everywhere (cards, compose box, confirm preview, TV draft panel), so a break needs no other support once it is in the buffer; `murmur_text_wrapped_lines()` counts a blank line as a line, which is what keeps card heights right.
+
+### Shared list state is the worker's, and needs the lock
+
+The Spaces, channel and message lists are the worker's own buffers, handed to screens by pointer rather than copied. That is deliberate — copying 50 KB per frame to draw it is the alternative — but it means the UI must hold `murmur_session_lock()` across the *whole* of update and draw, which `app.c` does.
+
+The reason is sharper than general tidiness. The worker edits these in place while a screen is on it: a like rewrites a counts line, a refresh clears and refills the list. A torn read of a counts line is not a one-frame flicker, because `ui/render.c`'s text cache keys on **string contents** — it renders the texture, then copies the key. A string that changes between those two steps gets its texture stored under the wrong key and draws wrongly until it is evicted, up to 128 lookups later.
+
+SDL mutexes are reentrant, so accessors that take the lock internally are safe to call while it is held.
+
+### On-screen prompts are themselves buttons, and only when they name exactly one
+
+The footer pills are not decoration. `murmur_draw_hints` records where the
+GamePad drew each keyed pill (`s_hint_hit`/`s_hint_keys`), and
+`murmur_hints_tapped()` turns a tap on one into the button press it names — so
+a Pro Controller user can read the prompts off the GamePad screen while holding
+the pad, which is the whole point of drawing them there.
+
+Three things about it are easy to get wrong, and all three have been wrong here
+at least once:
+
+- **A pill is only tappable if it names one specific button.** The key is
+  looked up in `hint_key_button()`; `Up/Down`, `A/Left/Right` and `+` name
+  ranges or chords, and half-applying one is worse than ignoring the tap. A
+  spec with no `": "` at all (`"Working..."`, home's `"TV + GamePad"` status
+  word) names nothing and is correctly inert.
+- **Segments and pills are not one-to-one.** A spec may mix a bare word with
+  keyed prompts (`profile.c`'s `"[Public]  +: tab   X: followers…"`), so rects
+  are stored through `hint_seg.pill` — the index assigned when the key was
+  parsed — never through the segment index. Indexing both by segment
+  desynchronises them and a tap lands on the wrong button.
+- **The overlays take the frame first.** `murmur_app_update` routes hint taps
+  *after* the imageview and popup gates, not before. Both are drawn over the
+  screen's own footer, so a tap on a pill while one is up belongs to the
+  overlay; pressing the button as well would dismiss the popup and act on
+  whatever was underneath it.
+
+A pill is sized by the surface it is drawn for (`pill_font()`): the GamePad's
+are body type and at least 44 px tall, because they are touched, and the TV's
+are a caption, because nothing on it is. Screens lay their content out against
+`murmur_content_bottom()` — the footer's own top edge — rather than a literal
+`height - pad_edge - 28`, which is what keeps the last row out from under a
+pill that grew. The header band only takes half the prompts when a row of them
+fits there; with finger-sized pills it does not, so the whole row goes along
+the bottom instead.
+
+A pill is sized by the surface it is drawn for (`pill_font()`): the GamePad's
+are body type and at least 44 px tall, because they are touched, and the TV's
+are a caption, because nothing on it is. Screens lay their content out against
+`murmur_content_bottom()` — the footer's own top edge — rather than a literal
+`height - pad_edge - 28`, which is what keeps the last row out from under a
+pill that grew. The header band only takes half the prompts when a row of them
+fits there; with finger-sized pills it does not, so the whole row goes along
+the bottom instead.
+
+### Shared logic lives in Wolfram
+
+`tools/check-shared-logic.sh` (CI job `shared-logic`, with a self-test that breaks each rule) fails if `src/` grows libcurl calls, the OAuth pairing method names, an XRPC URL, or mbedTLS outside `util/rng.*`, `cache/session_store.c`, `atproto/atproto.c` and `util/entropy.h`. Those four are Cobalt's DRBG, at-rest session encryption and entropy provisioning, carried over unchanged. When Wolfram takes one over, delete the local copy and tighten the check in the same PR.
+
+### The user guide
+
+`docs/guide.md` is written from the code, one section per screen. When you change a button binding or a footer prompt, change the guide in the same PR. There are no screenshots yet: Cobalt's snapshot renderer depends on Wolfram's mock PDS, which has no Colibri AppView.
+
+### Assets
+
+`tools/gen_assets.py` writes the icon, both splash screens and `docs/logo.svg`. The mark is still Cobalt's cut stone, recoloured; Murmur needs its own, and that is an open design decision for Ewan, not something to draw unasked.
+
+---
+
+## 11. General Working Rules
+
+- Inspect the README, manifests, CI workflows, and nearby code before editing.
+- Preserve existing architecture, naming, formatting, and error-handling conventions.
+- Use project scripts for validation; never claim checks you did not run.
+- Keep changes scoped and update tests or documentation when behavior changes.
+- Treat generated files, credentials, deployment configuration, and release metadata as sensitive.
+
+<!-- flow:begin -->
+## Unified flow (canonical: ewanc26/wolfram, docs/flow.md)
+
+This block is byte-identical in every repo of the stack and is drift-checked by CI. Do not edit a copy; change it by PR to wolfram, then copy it out.
+
+- Branch from main as `<type>/<slug>`. Types: feat fix docs ci chore refactor test perf build ui release (titles and commits also allow revert). Slug: lowercase `a-z 0-9 . _ -`.
+- Commit subjects and PR titles are Conventional Commits: `type(scope): summary`. Keep commits focused. Never push an empty commit.
+- Agent commits end with the `Co-Authored-By:` and `Claude-Session:` trailers the session supplies. PR descriptions use `.github/PULL_REQUEST_TEMPLATE.md` (What this changes, Verification, Docs) and end with the session link.
+- Nothing goes straight to main. Branch, open a PR, wait for green CI, merge the PR with a rebase merge (never squash, never a merge commit). Required checks: `CI gate` and `flow / conventions`.
+- A rebase merge lands every commit on main as written, so each commit stands alone: a conventional subject, builds, passes tests. Write review fixes as real conventional commits (`fix(scope): ...`), never "address review".
+- Never force-push, so a PR branch is never rebased locally, and never merge main into a PR branch (a merge commit breaks the rebase merge; the flow check fails it). If a PR is behind or conflicted and GitHub can still rebase-merge it cleanly, merge it once CI is green on the current head. Otherwise cut a fresh branch from main, cherry-pick the commits, open a new PR linking the old one, and close the old one with a comment.
+- Never merge red. Never force-push. Never skip, disable or delete a test to get green: read the job log, reproduce, fix the root cause, wait, repeat. A red main is fixed before anything else.
+- Keep `CHANGELOG.md` current in every PR: a change outside docs/, .github/, test/, tests/ and *.md adds or edits a line under `## [Unreleased]` (Added, Changed, Fixed, Removed, Security), in the owner's voice, linking its PR or issue. A change no user can see says `Changelog: none — <reason>` in the PR body instead. `flow / changelog` enforces both, and that every tag has a section. Never hand-edit a released section; `tools/release.sh prepare` moves Unreleased.
+- Update AGENTS.md, README and docs/ in the same PR as the change. AGENTS.md is imperative and exact; README and docs are user-facing prose.
+- File issues through the forms in `.github/ISSUE_TEMPLATE/` (bug, enhancement, documentation, refactor, test, chore, parity gap, duplication, needs-owner); blank issues are off and security reports go through the private advisory link in `config.yml`. The forms are canonical in wolfram and drift-checked; only the area options differ per repo, and `python3 tools/repo_sync.py forms apply` writes them.
+- Label every issue: exactly one kind (bug, enhancement, documentation, refactor, test, chore, question) and at least one `area: <x>`. The taxonomy is `.github/labels.yml` (canonical in wolfram, drift-checked as `flow / labels and metadata`); add a label there, never ad hoc. Repository description, homepage, topics and features are `.github/repo-metadata.yml`; the owner applies it with `tools/apply-repo-metadata.sh`, because agents cannot write repository metadata.
+- State exactly what was verified and where (host, emulator, hardware). Never claim hardware you did not use.
+- Releases go through the repo's own release script only, and only after every consumer in the stack has been verified against the change.
+- Anything only the owner can supply (credentials, hardware results, money, irreversible actions): file an issue labelled `needs-owner` and move on.
+- READMEs and logos follow `docs/house-style.md` (wolfram), checked by `flow / style`.
+- No secrets in the repo or its CI. No Vercel. No registry publishing.
+<!-- flow:end -->
+
+## File naming
+
+Source files are named `<scope>/<atom>.<ext>`: the directory is the scope and the file is one atom. This applies to every language, with the language's own extension (for C, `.c` and `.h`; for C++, `.cpp` and `.hpp`).
+
+A screen with its own selection and touch state is an atom of its own: `app/<screen>_view.c` owns that screen's update/draw pair and hit rectangles, and its `.h` declares them. `spaces_view.c`, `channels_view.c` and `channel_view.c` follow this; `app_internal.h` keeps shared app state and helpers, not per-screen prototypes. The home menu and sign-in still live in `app_home.c` because they share the menu lifecycle; split a screen out when it grows its own independent state, not merely to shorten a file.
+
+<!-- allowed-agents -->
+## Allowed agents
+
+Only **Claude** (Anthropic) and **Mistral** (Mistral AI) may be used as coding agents in this repository. This rule supersedes any earlier agent-attribution guidance in this file.
+
+- Agent-assisted commits must credit only one of those agents:
+  - `Co-Authored-By: Claude <noreply@anthropic.com>`
+  - `Co-Authored-By: Mistral Vibe <vibe@mistral.ai>`
+- Allowed agent footers are `🤖 Generated with [Claude Code](https://claude.com/claude-code)` and `🤖 Generated with [Mistral Vibe](https://mistral.ai)`.
+- Do not add `Co-Authored-By:` trailers, `Generated with` footers, author names, or committer identities for any other agent or AI tool.
+- Do not credit another agent in commit metadata.
