@@ -1,0 +1,229 @@
+<p align="center">
+  <img src="docs/logo.svg" alt="Murmur" width="420">
+</p>
+
+<p align="center">
+  <a href="https://github.com/ewanc26/murmur/actions/workflows/ci.yml"><img src="https://github.com/ewanc26/murmur/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/ewanc26/murmur/releases/latest"><img src="https://img.shields.io/github/v/release/ewanc26/murmur?sort=semver" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/ewanc26/murmur?label=licence" alt="AGPL-3.0"></a>
+  <a href="https://github.com/sponsors/ewanc26"><img src="https://img.shields.io/github/sponsors/ewanc26?logo=githubsponsors&logoColor=white&label=sponsors" alt="Sponsor"></a>
+  <a href="https://liberapay.com/ewanc26/"><img src="https://img.shields.io/badge/Liberapay-A60000?logo=liberapay&logoColor=white" alt="Liberapay"></a>
+</p>
+
+# Murmur
+
+A native [Colibri](https://colibri.social) client for the Nintendo Wii U, built
+as Aroma homebrew with devkitPro/WUT and SDL2.
+
+**Version 0.1.0**
+
+Colibri is group chat on the AT Protocol: Spaces, each with channels, each
+channel a stream of messages. Murmur puts that on a Wii U, with the TV showing
+the conversation and the GamePad holding the keyboard.
+
+Murmur is [Cobalt](https://github.com/ewanc26/cobalt)'s sibling. It is built
+from Cobalt's code rather than beside it: the same sign-in, entropy seed,
+worker thread, keyboard, renderer and two-screen layout, with Bluesky's screens
+replaced by Colibri's. All of its AT Protocol work goes through
+[Wolfram](https://github.com/ewanc26/wolfram), my C AT Protocol SDK.
+
+## Status
+
+**Pre-release. Not yet run on a console.**
+
+Everything here builds with devkitPPC and passes the host tests. It has not
+been run on a Wii U, and it has not talked to Colibri from one. Until it has,
+treat every network flow below as written, not as working.
+
+### Implemented
+
+- Sign in with an app password, or through a hosted Wolfram OAuth node (see
+  [Authentication](#authentication-and-storage) for the catch)
+- The first-run entropy seed, scribbled on the GamePad
+- The Spaces you belong to, then each Space's channels
+- A channel's recent messages, newest at the bottom, with each author's name,
+  handle and how long ago they wrote
+- Sending a message, typed on Murmur's own keyboard
+- TV + GamePad and Off-TV Play, with the D-pad, either stick and touch
+- Spaces, channels and the recent messages of each channel kept on the SD card,
+  so a screen shows what it had last time while it fetches
+- Diagnostics covering paths, networking, TLS, Wolfram and session state
+
+### Not in 0.1
+
+Voice channels, direct messages, moderation, notifications, search, reactions,
+embeds and attachments, uploads and themes. A message with an attachment shows
+a marker saying so rather than the attachment. Voice channels are listed but
+do not open.
+
+## Requirements
+
+- A Wii U with [Aroma](https://aroma.foryour.cafe/) installed. Murmur does not
+  help with that and assumes it is already done.
+- A network connection the console can use.
+- A Bluesky-compatible account that has joined at least one Colibri Space.
+
+## Installing
+
+Download `murmur-<version>.wuhb` from the
+[latest GitHub release](https://github.com/ewanc26/murmur/releases/latest) and
+place it at:
+
+```
+sd:/wiiu/apps/murmur.wuhb
+```
+
+Or build it yourself with `make bundle`, which creates:
+
+```
+dist/wiiu/
+└── apps/
+    ├── murmur.wuhb
+    └── murmur/
+        └── entropy.bin
+```
+
+### Entropy seed
+
+The Wii U gives homebrew no usable random number source, and without one every
+TLS handshake and every stored session key is guessable. So Murmur needs a seed
+file, and will not go online without one.
+
+`make bundle` makes one with `openssl rand`. If you install only the `.wuhb`,
+the first time Murmur starts it asks you to scribble on the GamePad until a bar
+fills, builds a seed from that, saves it, and asks you to start it again. I
+have not measured how much randomness a scribble carries, so `make bundle` is
+still the better way.
+
+Either way, the seed belongs to one console. It is never shipped in a release,
+never shared between consoles, and Murmur rotates it on every start.
+
+## Using
+
+[docs/guide.md](docs/guide.md) walks through every screen. In short: sign in
+from the home menu, open **Spaces**, pick a Space, pick a channel, press **A**
+to write and **Y** to send. **+** refreshes whatever you are looking at, and
+**B** goes back.
+
+## Authentication and storage
+
+Murmur signs in exactly as Cobalt does:
+
+- **App password.** Type your handle and an app password. This is the route I
+  expect to work.
+- **OAuth through a Wolfram OAuth node.** Leave the password empty and put the
+  node's address in the service field. The console shows a pairing link and a
+  code; you finish signing in on a phone or computer. **This may not work for
+  Colibri yet:** Colibri's own web client asks for its own permission sets when
+  it signs in, and a node session may not carry them or forward Colibri's
+  AppView proxy header. I have not been able to check either.
+
+The session is stored encrypted on the SD card, under a key that sits beside
+it. That protects against a stray copy of the session file, not against
+someone holding the whole card. Signing out wipes the session and Murmur's
+Colibri cache.
+
+### How Murmur talks to Colibri
+
+Reads go to Colibri's AppView (`did:web:api.colibri.social#colibri_appview`),
+proxied through your PDS. Sends follow Colibri's own client: Murmur asks the
+AppView whether your account's Spaces are hosted natively or polyfilled, writes
+to your PDS or to the AppView accordingly, and retries once on the other one if
+the first says it is the wrong host. Each message's record key is made on the
+console, so the retry writes the same message rather than a second one.
+
+## Building
+
+### Requirements
+
+- devkitPro with devkitPPC and the WUT SDK
+- the Wii U SDL2 and SDL2_ttf portlibs
+- Wii U curl and mbedTLS
+- a sibling checkout of [Wolfram](https://github.com/ewanc26/wolfram) at the
+  version in `wolfram.ref`
+- OpenSSL for generating the per-installation entropy seed
+
+### Building Wolfram and Murmur
+
+```sh
+git clone https://github.com/ewanc26/wolfram ../wolfram
+
+cd ../wolfram
+cmake -S . -B build-wiiu \
+  -DCMAKE_TOOLCHAIN_FILE=$PWD/.devdeps/wiiu.cmake \
+  -DWOLFRAM_BUILD_WIIU=ON \
+  -DWOLFRAM_BUILD_TESTS=OFF \
+  -DWOLFRAM_BUILD_EXAMPLES=OFF
+cmake --build build-wiiu -j8 --target wolfram
+
+cd ../murmur
+make
+```
+
+Murmur looks for Wolfram at `../wolfram/build-wiiu`. Set `WOLFRAM_ROOT` and
+`WOLFRAM_BUILD` (as an absolute path) to point it elsewhere. A build without
+Wolfram boots but cannot sign in, and `make bundle` refuses to make one.
+
+### Build targets
+
+| Command | Purpose |
+|---|---|
+| `make` | Build the Wii U application |
+| `make bundle` | Build the application and create a per-installation entropy seed |
+| `make test` | Run the host-side test suite |
+| `make cacert` | Refresh the bundled TLS trust store |
+| `make clean` | Remove generated build and test output |
+
+## TLS trust store
+
+The Wii U curl port has no certificate store, so the build fetches Mozilla's
+CA bundle into `romfs/cacert.pem`. It is not committed, because a stale copy
+would fail on the console months later looking like a network fault.
+`make cacert` refreshes it.
+
+## Testing
+
+```sh
+make test
+```
+
+This runs a compile sweep of every source file with and without Wolfram, a
+link check against a host build of Wolfram, and unit tests: Colibri's response
+parsing, message bodies and write routing, space-reference canonicalisation,
+the SD card cache, the credential store, the keyboard, list navigation, the
+entropy gathering and the request handshake.
+
+None of that is a substitute for the console. Murmur is not finished until it
+runs on one.
+
+## Repository layout
+
+```
+src/
+├── main.c        entry point and frame loop
+├── app/          screens and application state
+├── ui/           rendering, theme, lists and on-screen keyboard
+├── input/        VPAD and controller input
+├── net/          Wii U network status
+├── atproto/      Wolfram-backed session and Colibri calls
+├── cache/        credential storage and the Colibri cache
+└── util/         logging, paths, entropy and time handling
+tools/             asset generation, checks and trust-store fetching
+tests/             host checks and unit tests
+romfs/             bundled application data and fonts
+```
+
+[AGENTS.md](AGENTS.md) holds the architectural notes and platform constraints.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) before making changes.
+
+## Licence
+
+Murmur is licensed under the GNU Affero General Public License v3.0. See
+[LICENSE](LICENSE).
+
+Bundled fonts have their own licences; see [romfs/FONTS.md](romfs/FONTS.md).
+
+Copyright (C) 2026 Ewan Croft (ewanc26).
