@@ -223,7 +223,7 @@ popup_choose(murmur_app *app, int index)
    }
 }
 
-/* --- the header's back pill, the Miiverse corner button --- */
+/* --- the header's back pill, the corner button --- */
 
 static SDL_Rect s_back_hit;
 static bool s_back_hit_valid = false;
