@@ -517,20 +517,44 @@ murmur_app_draw_notice(const murmur_app *app, murmur_render *r, int y, int width
 
 /* On a Colibri screen a failure is shown as a strip just above the footer, so
  * a refresh that failed is not mistaken for an empty channel. */
+/* A failed request's message, in a strip just above the footer. The screen is
+ * told about it before it lays out (notice_reserve), so its last row stops
+ * above the strip instead of running under it. */
+static bool
+notice_shown(const murmur_app *app)
+{
+   return app->notice[0] && app->notice_is_error && !murmur_session_busy();
+}
+
+static int
+notice_height(murmur_render *r)
+{
+   const murmur_metrics *m = murmur_render_metrics(r);
+   return murmur_font_line_height(r, MURMUR_FONT_CAPTION) + m->gap;
+}
+
+static void
+notice_reserve(const murmur_app *app, murmur_render *r)
+{
+   if (notice_shown(app)) {
+      murmur_render_set_bottom_reserve(r, notice_height(r) + murmur_render_metrics(r)->gap);
+   }
+}
+
 static void
 draw_screen_notice(const murmur_app *app, murmur_render *r)
 {
-   if (!app->notice[0] || !app->notice_is_error || murmur_session_busy()) {
+   if (!notice_shown(app)) {
       return;
    }
    const murmur_metrics *m = murmur_render_metrics(r);
-   const int caption_h = murmur_font_line_height(r, MURMUR_FONT_CAPTION);
-   const int y = m->height - m->pad_edge / 2 - murmur_pill_height(r) - m->gap - caption_h;
-   SDL_Rect strip = { m->pad_edge, y - m->gap / 2, m->width - 2 * m->pad_edge,
-                      caption_h + m->gap };
+   const int h = notice_height(r);
+   /* content_bottom already excludes the reserve; the strip fills it. */
+   const int y = murmur_content_bottom(r) + m->gap / 2;
+   SDL_Rect strip = { m->pad_edge, y, m->width - 2 * m->pad_edge, h };
    murmur_fill_rounded_rect(r, &strip, 6, MURMUR_COLOUR_TILE);
-   murmur_draw_text_wrapped(r, MURMUR_FONT_CAPTION, app->notice, strip.x + m->pad_tile / 2, y,
-                            strip.w - m->pad_tile, 1, MURMUR_COLOUR_ERROR);
+   murmur_draw_text_wrapped(r, MURMUR_FONT_CAPTION, app->notice, strip.x + m->pad_tile / 2,
+                            y + m->gap / 2, strip.w - m->pad_tile, 1, MURMUR_COLOUR_ERROR);
 }
 
 void
@@ -571,16 +595,21 @@ murmur_app_draw(murmur_app *app, murmur_render *r, murmur_surface_id surface)
          break;
 
       case MURMUR_SCREEN_SPACES:
+         notice_reserve(app, r);
          murmur_spaces_view_draw(&app->spaces, murmur_session_spaces(), r, surface);
          draw_screen_notice(app, r);
          break;
 
       case MURMUR_SCREEN_CHANNELS:
+         notice_reserve(app, r);
          murmur_channels_view_draw(&app->channels, murmur_session_channels(), r, surface);
          draw_screen_notice(app, r);
          break;
 
       case MURMUR_SCREEN_CHANNEL:
+         if (!app->channel.typing) {
+            notice_reserve(app, r);
+         }
          murmur_channel_view_draw(&app->channel, murmur_session_messages(),
                                   murmur_session_did(), r, surface);
          if (!app->channel.typing) {

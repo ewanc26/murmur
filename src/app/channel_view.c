@@ -164,9 +164,8 @@ draw_messages(murmur_channel_view *view, const murmur_message_list *list, const 
    const bool reader = murmur_render_reader(r);
    const SDL_Rect draft = draft_field(m, surface, body_h);
    const int keys_top = m->height - murmur_keyboard_height(surface);
-   const int footer_top = m->height - m->pad_edge / 2 - murmur_pill_height(r);
    const int typing_top = reader ? keys_top : draft.y;
-   const int bottom = view->typing ? typing_top - m->gap : footer_top - m->gap;
+   const int bottom = view->typing ? typing_top - m->gap : murmur_content_bottom(r) - m->gap / 2;
 
    if (count == 0) {
       const bool busy = murmur_session_busy();
@@ -190,17 +189,19 @@ draw_messages(murmur_channel_view *view, const murmur_message_list *list, const 
       int lines = message_lines(r, msg, inner_w);
       int h = pad + head_h + lines * body_h + pad;
 
+      bool last = false;
       if (y - h < top) {
-         /* Only the newest is worth cutting to fit. */
-         if (i != newest) {
-            break;
-         }
+         /* The message that meets the top is cut to the lines that fit, with
+          * an ellipsis, rather than skipped: skipping it left an empty band
+          * over the rest whenever an older message was long. Fewer than one
+          * line is not worth a header on its own. */
          const int fit = (y - top - 2 * pad - head_h) / body_h;
          if (fit < 1) {
             break;
          }
          lines = fit;
          h = pad + head_h + lines * body_h + pad;
+         last = true;
       }
       y -= h;
 
@@ -246,6 +247,9 @@ draw_messages(murmur_channel_view *view, const murmur_message_list *list, const 
                           rect.x + pad, marker_y, MURMUR_COLOUR_TEXT_DIM);
       }
       y -= m->gap / 2;
+      if (last) {
+         break;
+      }
    }
 }
 
