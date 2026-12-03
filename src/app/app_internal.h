@@ -33,8 +33,6 @@
 
 /* Entries on the home menu; app_home.c checks its table against this. */
 #define MURMUR_HOME_MENU_COUNT 5
-/* One grid on both surfaces: the TV and the GamePad keep the same order. */
-#define MURMUR_HOME_COLS 3
 
 struct murmur_app {
    murmur_screen screen;

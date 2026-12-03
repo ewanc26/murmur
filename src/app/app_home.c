@@ -28,6 +28,15 @@ _Static_assert((int) (sizeof(MENU) / sizeof(MENU[0])) == MURMUR_HOME_MENU_COUNT,
                "the home menu table and MURMUR_HOME_MENU_COUNT disagree");
 #define MENU_COUNT MURMUR_HOME_MENU_COUNT
 
+/* Up, down, left, right from each tile in home_layout (below). */
+static const int NEIGHBOUR[MENU_COUNT][4] = {
+   { 0, 0, 0, 1 },
+   { 1, 3, 0, 2 },
+   { 2, 4, 1, 2 },
+   { 1, 3, 0, 4 },
+   { 2, 4, 3, 4 },
+};
+
 /* Hit rectangles for the GamePad grid, recomputed on draw so touch and the
  * drawn layout can never drift apart. */
 static SDL_Rect s_drc_hit[MENU_COUNT];
@@ -142,23 +151,18 @@ activate(murmur_app *app, int index)
 void
 murmur_app_update_home(murmur_app *app, const murmur_input *in)
 {
-   /* Both surfaces draw the same four-column grid, so up and down move a whole
-    * row and left and right move within it. Deriving the step from the layout
-    * rather than the surface means the TV moves by the row the person can see,
-    * and a menu started on one screen keeps its spatial order on the other. */
-   const int vstep = MURMUR_HOME_COLS;
-
-   if (murmur_input_pressed(in, MURMUR_BTN_RIGHT)) {
-      app->selected = (app->selected + 1) % MENU_COUNT;
-   }
-   if (murmur_input_pressed(in, MURMUR_BTN_LEFT)) {
-      app->selected = (app->selected + MENU_COUNT - 1) % MENU_COUNT;
-   }
-   if (murmur_input_pressed(in, MURMUR_BTN_DOWN)) {
-      app->selected = (app->selected + vstep) % MENU_COUNT;
-   }
+   /* Both surfaces draw the same layout (home_layout), so a direction means
+    * the same neighbour on each, and the D-pad moves to the tile that is
+    * actually there rather than stepping through a list. */
+   const int sel = app->selected >= 0 && app->selected < MENU_COUNT ? app->selected : 0;
    if (murmur_input_pressed(in, MURMUR_BTN_UP)) {
-      app->selected = (app->selected + MENU_COUNT - vstep) % MENU_COUNT;
+      app->selected = NEIGHBOUR[sel][0];
+   } else if (murmur_input_pressed(in, MURMUR_BTN_DOWN)) {
+      app->selected = NEIGHBOUR[sel][1];
+   } else if (murmur_input_pressed(in, MURMUR_BTN_LEFT)) {
+      app->selected = NEIGHBOUR[sel][2];
+   } else if (murmur_input_pressed(in, MURMUR_BTN_RIGHT)) {
+      app->selected = NEIGHBOUR[sel][3];
    }
 
    if (murmur_input_pressed(in, MURMUR_BTN_CONFIRM)) {
@@ -215,72 +219,146 @@ murmur_app_update_signin(murmur_app *app, const murmur_input *in)
    }
 }
 
+/*
+ * The home layout, shared by both surfaces, the D-pad and touch: Spaces is a
+ * large tile on the left, the way the Wii U Menu gives the thing you came for
+ * the most room, and the four other entries sit in a 2 x 2 block beside it.
+ *
+ *   +---------+----+----+
+ *   |         | 1  | 2  |
+ *   |    0    +----+----+
+ *   |         | 3  | 4  |
+ *   +---------+----+----+
+ */
+_Static_assert(MURMUR_HOME_MENU_COUNT == 5, "home_layout places exactly five tiles");
+
+static void
+home_layout(const murmur_metrics *m, int top, int height, int gap, SDL_Rect out[MENU_COUNT])
+{
+   const int width = m->width - 2 * m->pad_edge;
+   const int hero_w = (width - gap) * 2 / 5;
+   const int small_w = (width - hero_w - 2 * gap) / 2;
+   const int small_h = (height - gap) / 2;
+   const int right = m->pad_edge + hero_w + gap;
+
+   out[0] = (SDL_Rect) { m->pad_edge, top, hero_w, height };
+   out[1] = (SDL_Rect) { right, top, small_w, small_h };
+   out[2] = (SDL_Rect) { right + small_w + gap, top, small_w, small_h };
+   out[3] = (SDL_Rect) { right, top + small_h + gap, small_w, small_h };
+   out[4] = (SDL_Rect) { right + small_w + gap, top + small_h + gap, small_w, small_h };
+}
+
+static const char *
+menu_icon(int index)
+{
+   switch (MENU[index]) {
+      case ACTION_SPACES:         return MURMUR_ICON_USERS;
+      case ACTION_ACCOUNT:        return MURMUR_ICON_USER;
+      case ACTION_TOGGLE_DISPLAY: return MURMUR_ICON_IMAGE;
+      case ACTION_DIAGNOSTICS:    return MURMUR_ICON_GEAR;
+      case ACTION_QUIT:           return MURMUR_ICON_BACK;
+      default:                    return MURMUR_ICON_LIST;
+   }
+}
+
+/* What the hero says under its label: who is signed in, or why not. */
+static void
+hero_caption(char *out, size_t cap)
+{
+   if (signed_in()) {
+      const char *handle = murmur_session_handle();
+      snprintf(out, cap, "Signed in as @%s", handle && handle[0] ? handle : "?");
+   } else if (murmur_session_available()) {
+      snprintf(out, cap, "Sign in to see your Spaces");
+   } else {
+      snprintf(out, cap, "Sign-in is unavailable. See Diagnostics.");
+   }
+}
+
+static void
+draw_home_tiles(murmur_app *app, murmur_render *r, const SDL_Rect tiles[MENU_COUNT])
+{
+   const murmur_metrics *m = murmur_render_metrics(r);
+   for (int i = 0; i < MENU_COUNT; i++) {
+      const SDL_Rect *t = &tiles[i];
+      murmur_draw_tile(r, t, app->focus[i]);
+      const bool enabled = menu_enabled(i);
+      const SDL_Color ink = enabled ? MURMUR_COLOUR_TEXT : MURMUR_COLOUR_TEXT_DIM;
+      SDL_Color icon_ink = enabled ? MURMUR_COLOUR_ACCENT : MURMUR_COLOUR_TEXT_DIM;
+
+      if (i == 0) {
+         /* The hero: a large glyph, the label at heading size, the account. */
+         int iw = 0, ih = 0;
+         murmur_text_size(r, MURMUR_FONT_ICON_LARGE, menu_icon(i), &iw, &ih);
+         const int heading_h = murmur_font_line_height(r, MURMUR_FONT_HEADING);
+         const int caption_h = murmur_font_line_height(r, MURMUR_FONT_CAPTION);
+         const int block = ih + m->gap + heading_h + m->line_gap + 2 * caption_h;
+         int y = t->y + (t->h - block) / 2;
+         if (y < t->y + m->pad_tile) {
+            y = t->y + m->pad_tile;
+         }
+         murmur_draw_text(r, MURMUR_FONT_ICON_LARGE, menu_icon(i), t->x + (t->w - iw) / 2, y,
+                          icon_ink);
+         y += ih + m->gap;
+         int lw = 0;
+         murmur_text_size(r, MURMUR_FONT_HEADING, menu_label(i), &lw, NULL);
+         murmur_draw_text(r, MURMUR_FONT_HEADING, menu_label(i), t->x + (t->w - lw) / 2, y, ink);
+         y += heading_h + m->line_gap;
+         char caption[160];
+         hero_caption(caption, sizeof caption);
+         int cw = 0;
+         murmur_text_size(r, MURMUR_FONT_CAPTION, caption, &cw, NULL);
+         const int room = t->w - 2 * m->pad_tile;
+         murmur_draw_text_wrapped(r, MURMUR_FONT_CAPTION, caption,
+                                  t->x + (cw < room ? (t->w - cw) / 2 : m->pad_tile), y, room, 2,
+                                  MURMUR_COLOUR_TEXT_DIM);
+         continue;
+      }
+
+      /* A small tile: glyph then label, centred as one line. */
+      int iw = 0, ih = 0, lw = 0;
+      murmur_text_size(r, MURMUR_FONT_ICON_FILL, menu_icon(i), &iw, &ih);
+      const int room = t->w - 2 * m->pad_tile - iw - m->pad_tile / 2;
+      const murmur_font_id font = MURMUR_FONT_BODY;
+      murmur_text_size(r, font, menu_label(i), &lw, NULL);
+      if (lw > room) {
+         lw = room;
+      }
+      const int line = murmur_font_line_height(r, font);
+      const int x = t->x + (t->w - (iw + m->pad_tile / 2 + lw)) / 2;
+      murmur_draw_text(r, MURMUR_FONT_ICON_FILL, menu_icon(i), x, t->y + (t->h - ih) / 2,
+                       icon_ink);
+      murmur_draw_text_fitted(r, font, menu_label(i), x + iw + m->pad_tile / 2,
+                              t->y + (t->h - line) / 2, room, ink);
+   }
+}
+
 void
 murmur_app_draw_home_tv(murmur_app *app, murmur_render *r)
 {
    const murmur_metrics *m = murmur_render_metrics(r);
    murmur_app_draw_header(r, "Colibri for Wii U");
 
-   /* Large tiles, Wii U menu style, in the same grid as the GamePad. */
-   const int cols = MURMUR_HOME_COLS;
-   const int rows = (MENU_COUNT + cols - 1) / cols;
    const int top = murmur_content_top(r);
-   const int tile_w = (m->width - 2 * m->pad_edge - m->gap * (cols - 1)) / cols;
-   /* Keep the tiles inside the content area, leaving room for the detail
-    * strip and a notice under them. */
-   int tile_h = 110;
-   {
-      const int avail = murmur_content_bottom(r) - top;
-      /* The focused tile's hint, then a notice that may wrap to two lines.
-       * The notice is only reserved when there is one: reserving it always
-       * left a dead band between the strip and the footer on every screen
-       * that had nothing to report — which is most of them. */
-      const int notice_room =
-         (app->notice[0] || murmur_session_busy())
-            ? 2 * murmur_font_line_height(r, MURMUR_FONT_CAPTION)
-            : 0;
-      const int detail_room = m->font_body + 3 * m->gap + notice_room;
-      const int fit = (avail - detail_room - (rows - 1) * m->gap) / rows;
-      if (fit < 70) tile_h = 70;
-      else if (fit < tile_h) tile_h = fit;
-   }
-   const int label_h = murmur_font_line_height(r, MURMUR_FONT_BODY);
-
-   for (int i = 0; i < MENU_COUNT; i++) {
-      const int col = i % cols;
-      const int row = i / cols;
-      SDL_Rect tile = { m->pad_edge + col * (tile_w + m->gap),
-                        top + row * (tile_h + m->gap), tile_w, tile_h };
-      murmur_draw_tile(r, &tile, app->focus[i]);
-
-      const bool enabled = menu_enabled(i);
-      SDL_Color label = enabled ? MURMUR_COLOUR_TEXT : MURMUR_COLOUR_TEXT_DIM;
-
-      /* The label is centred in the tile so a row of them reads as one band.
-       * A disabled tile is dimmed but says nothing itself: the note inside
-       * every such tile would repeat "Sign in first" seven times across the
-       * grid, and the strip under it already says why the focused tile is
-       * unavailable in words. */
-      const int label_max = tile.w - 2 * m->pad_tile;
-      int label_w = 0;
-      murmur_text_size(r, MURMUR_FONT_BODY, menu_label(i), &label_w, NULL);
-      const murmur_font_id label_font =
-         (label_w > label_max) ? MURMUR_FONT_CAPTION : MURMUR_FONT_BODY;
-      const int label_line = (label_font == MURMUR_FONT_BODY)
-                                ? label_h
-                                : murmur_font_line_height(r, MURMUR_FONT_CAPTION);
-      murmur_draw_text_wrapped(r, label_font, menu_label(i), tile.x + m->pad_tile,
-                               tile.y + (tile.h - label_line) / 2, label_max, 1,
-                               label);
+   const int body_h = murmur_font_line_height(r, MURMUR_FONT_BODY);
+   const int caption_h = murmur_font_line_height(r, MURMUR_FONT_CAPTION);
+   /* Under the tiles: the focused entry's hint, and a notice when there is
+    * one. Reserved first, so the tiles never run under either. */
+   const int notice_room = (app->notice[0] || murmur_session_busy()) ? 2 * caption_h : 0;
+   const int detail_room = body_h + 2 * m->gap + notice_room;
+   int height = murmur_content_bottom(r) - top - detail_room;
+   if (height > 380) {
+      height = 380;
    }
 
-   /* Detail strip for the focused tile: the TV has room, so use it rather
-    * than cramming the hint into the tile. */
-   const int detail_y = top + rows * tile_h + (rows - 1) * m->gap + m->gap * 2;
-   murmur_draw_text(r, MURMUR_FONT_BODY, menu_hint(app->selected),
-                    m->pad_edge, detail_y, MURMUR_COLOUR_TEXT);
+   SDL_Rect tiles[MENU_COUNT];
+   home_layout(m, top, height, m->gap, tiles);
+   draw_home_tiles(app, r, tiles);
 
-   murmur_app_draw_notice(app, r, detail_y + m->font_body + m->gap, m->width - 2 * m->pad_edge);
+   const int detail_y = top + height + m->gap;
+   murmur_draw_text(r, MURMUR_FONT_BODY, menu_hint(app->selected), m->pad_edge, detail_y,
+                    MURMUR_COLOUR_TEXT);
+   murmur_app_draw_notice(app, r, detail_y + body_h + m->gap / 2, m->width - 2 * m->pad_edge);
 
    murmur_draw_hints(r, "A / touch: select     B: back     D-pad or stick: move");
 }
@@ -292,58 +370,32 @@ murmur_app_draw_home_drc(murmur_app *app, murmur_render *r)
    /* What the pad is doing, which depends on the mode it is in: the TV's remote
     * while both are on, the whole app with the TV off. The footer names the
     * mode; this line names the job. */
-   murmur_app_draw_header(r, murmur_render_remote(r) ? "Remote for the TV"
-                                                     : "Off-TV play");
+   murmur_app_draw_header(r, murmur_render_remote(r) ? "Remote for the TV" : "Off-TV play");
 
-   /* The same grid as the TV, so an entry sits in the same place whichever
-    * screen is in hand. */
    const int top = murmur_content_top(r);
-   const int bottom = murmur_content_bottom(r);
-   const int list_w = m->width - 2 * m->pad_edge;
-   const int cols = MURMUR_HOME_COLS;
-   const int rows = (MENU_COUNT + cols - 1) / cols;
-   const int col_gap = m->gap;
-   const int row_gap = m->gap / 2;
+   const int body_h = murmur_font_line_height(r, MURMUR_FONT_BODY);
    const int caption_h = murmur_font_line_height(r, MURMUR_FONT_CAPTION);
-   const int hint_h = murmur_font_line_height(r, MURMUR_FONT_BODY);
-
-   /* The focused entry's hint sits under the grid as it does on the TV, and a
-    * notice takes the next line when there is one. Both are reserved before
-    * the rows are sized, so neither is ever drawn over the footer. */
-   const int notice_reserve =
-      (app->notice[0] || murmur_session_busy())
-         ? 2 * caption_h + row_gap
-         : 0;
-   const int detail_reserve = hint_h + m->gap + notice_reserve;
-   int row_h = (bottom - top - detail_reserve - (rows - 1) * row_gap) / rows;
-   if (row_h > 64) row_h = 64;   /* roomy, but still a grid, not a card stack */
-   if (row_h < 44) row_h = 44;   /* the panel's fingertip minimum */
-
-   const int col_w = (list_w - (cols - 1) * col_gap) / cols;
-   const int text_h = murmur_font_line_height(r, MURMUR_FONT_BODY);
-
-   for (int i = 0; i < MENU_COUNT; i++) {
-      const int col = i % cols;
-      const int row = i / cols;
-      SDL_Rect tile = { m->pad_edge + col * (col_w + col_gap),
-                        top + row * (row_h + row_gap), col_w, row_h };
-      s_drc_hit[i] = tile;
-
-      murmur_draw_tile(r, &tile, app->focus[i]);
-      murmur_draw_text(r, MURMUR_FONT_BODY, menu_label(i),
-                       tile.x + m->pad_tile, tile.y + (row_h - text_h) / 2,
-                       menu_enabled(i) ? MURMUR_COLOUR_TEXT
-                                       : MURMUR_COLOUR_TEXT_DIM);
+   const int notice_room = (app->notice[0] || murmur_session_busy()) ? 2 * caption_h : 0;
+   const int detail_room = body_h + m->gap + notice_room;
+   int height = murmur_content_bottom(r) - top - detail_room;
+   /* Each small tile stays at least a fingertip tall. */
+   if (height < 2 * 44 + m->gap / 2) {
+      height = 2 * 44 + m->gap / 2;
    }
 
+   SDL_Rect tiles[MENU_COUNT];
+   home_layout(m, top, height, m->gap / 2, tiles);
+   for (int i = 0; i < MENU_COUNT; i++) {
+      s_drc_hit[i] = tiles[i];
+   }
    s_drc_hit_valid = true;
+   draw_home_tiles(app, r, tiles);
 
-   const int list_bottom = top + rows * row_h + (rows - 1) * row_gap;
-   const int hint_y = list_bottom + m->gap;
-   murmur_draw_text_wrapped(r, MURMUR_FONT_BODY, menu_hint(app->selected),
-                            m->pad_edge, hint_y, list_w, 1,
-                            MURMUR_COLOUR_TEXT);
-   murmur_app_draw_notice(app, r, hint_y + hint_h + row_gap, list_w);
+   const int hint_y = top + height + m->gap / 2;
+   const int width = m->width - 2 * m->pad_edge;
+   murmur_draw_text_wrapped(r, MURMUR_FONT_BODY, menu_hint(app->selected), m->pad_edge, hint_y,
+                            width, 1, MURMUR_COLOUR_TEXT);
+   murmur_app_draw_notice(app, r, hint_y + body_h, width);
 
    murmur_draw_hints(r, app->display == MURMUR_DISPLAY_DUAL ? "TV + GamePad" : "GamePad only");
 }
