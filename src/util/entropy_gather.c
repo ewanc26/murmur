@@ -12,11 +12,13 @@ void
 murmur_gather_init(murmur_gather *g, const void *extra, size_t extra_len)
 {
    memset(g, 0, sizeof(*g));
-   wf_sha256_init(&g->hash);
-   /* A domain tag, so this hash cannot be confused with any other use. */
-   wf_sha256_update(&g->hash, "murmur-seed-v1", 14);
+   wf_sha384_init(&g->hash);
+   /* A domain tag, so this hash cannot be confused with any other use. v2: the
+    * seed moved from SHA-256 to SHA-384 (issue #22), so a v1 transcript never
+    * derives a v2 seed. */
+   wf_sha384_update(&g->hash, "murmur-seed-v2", 14);
    if (extra && extra_len) {
-      wf_sha256_update(&g->hash, extra, extra_len);
+      wf_sha384_update(&g->hash, extra, extra_len);
    }
 }
 
@@ -51,7 +53,7 @@ murmur_gather_add(murmur_gather *g, int x, int y, uint32_t tick)
    rec[9] = (unsigned char) g->accepted;
    rec[10] = 0;
    rec[11] = 0;
-   wf_sha256_update(&g->hash, rec, sizeof(rec));
+   wf_sha384_update(&g->hash, rec, sizeof(rec));
 
    const int cell = (y / MURMUR_GATHER_CELL) * cells_wide() + (x / MURMUR_GATHER_CELL);
    if (!g->seen[cell]) {
@@ -83,8 +85,9 @@ murmur_gather_done(const murmur_gather *g)
 bool
 murmur_gather_finish(murmur_gather *g, unsigned char seed[MURMUR_ENTROPY_SEED_SIZE])
 {
-   unsigned char digest[32];
-   wf_sha256 a, b;
+   unsigned char digest[WF_SHA384_DIGEST_LEN];
+   unsigned char half[WF_SHA384_DIGEST_LEN];
+   wf_sha384 a, b;
    const bool done = murmur_gather_done(g);
 
    if (!done) {
@@ -92,17 +95,21 @@ murmur_gather_finish(murmur_gather *g, unsigned char seed[MURMUR_ENTROPY_SEED_SI
       memset(g, 0, sizeof(*g));
       return false;
    }
-   wf_sha256_final(&g->hash, digest);
-   /* Two domain-separated halves make the 64 bytes the seed file wants. */
-   wf_sha256_init(&a);
-   wf_sha256_update(&a, digest, 32);
-   wf_sha256_update(&a, "\x00", 1);
-   wf_sha256_final(&a, seed);
-   wf_sha256_init(&b);
-   wf_sha256_update(&b, digest, 32);
-   wf_sha256_update(&b, "\x01", 1);
-   wf_sha256_final(&b, seed + 32);
+   wf_sha384_final(&g->hash, digest);
+   /* The 64 seed bytes: 48 from one domain-separated SHA-384 of the transcript,
+    * then 16 from another. Both are SHA-384, so the seed is CNSA-approved end to
+    * end; the first 48 bytes carry the full digest strength. */
+   wf_sha384_init(&a);
+   wf_sha384_update(&a, digest, WF_SHA384_DIGEST_LEN);
+   wf_sha384_update(&a, "\x00", 1);
+   wf_sha384_final(&a, seed);
+   wf_sha384_init(&b);
+   wf_sha384_update(&b, digest, WF_SHA384_DIGEST_LEN);
+   wf_sha384_update(&b, "\x01", 1);
+   wf_sha384_final(&b, half);
+   memcpy(seed + WF_SHA384_DIGEST_LEN, half, MURMUR_ENTROPY_SEED_SIZE - WF_SHA384_DIGEST_LEN);
    memset(digest, 0, sizeof(digest));
+   memset(half, 0, sizeof(half));
    memset(&a, 0, sizeof(a));
    memset(&b, 0, sizeof(b));
    memset(g, 0, sizeof(*g));
