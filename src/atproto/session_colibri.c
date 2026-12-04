@@ -4,11 +4,10 @@
  * frame loop.
  *
  * Every request goes through Wolfram's XRPC client, the one the agent owns,
- * so the agent's own refresh-and-retry covers it. AppView calls set the
- * `atproto-proxy` header to Colibri's AppView for the length of one request
- * and clear it again, because the same client also talks to the PDS itself
- * (com.atproto.space.createRecord) and a header left behind would send that
- * to the AppView too. This is the same split Colibri's own client makes
+ * so the agent's own refresh-and-retry covers it. AppView calls go through
+ * wf_xrpc_*_via, which sends the `atproto-proxy` header to Colibri's AppView
+ * for that one request and restores the client afterwards, because the same
+ * client also talks to the PDS itself (com.atproto.space.createRecord). This is the same split Colibri's own client makes
  * (packages/app/src/data/remote/transport.ts: appView* vs pds*).
  */
 
@@ -34,15 +33,11 @@ call(route where, const char *nsid, const wf_xrpc_param *params, size_t count,
    if (!client) {
       return WF_ERR_STATE;
    }
-   if (where == ROUTE_APPVIEW &&
-       wf_xrpc_client_set_proxy(client, MURMUR_COLIBRI_APPVIEW) != WF_OK) {
-      return WF_ERR_ALLOC;
-   }
-   const wf_status st = body ? wf_xrpc_procedure(client, nsid, body, resp)
-                             : wf_xrpc_query_params(client, nsid, params, count, resp);
-   if (where == ROUTE_APPVIEW) {
-      wf_xrpc_client_set_proxy(client, NULL);
-   }
+   /* Wolfram sets the route for this one call and restores the client's own
+    * proxy afterwards, on every path, so a PDS call cannot inherit it. */
+   const char *via = where == ROUTE_APPVIEW ? MURMUR_COLIBRI_APPVIEW : NULL;
+   const wf_status st = body ? wf_xrpc_procedure_via(client, via, nsid, body, resp)
+                             : wf_xrpc_query_params_via(client, via, nsid, params, count, resp);
    if (st != WF_OK) {
       MURMUR_LOGW("colibri: %s failed (%d, HTTP %ld)", nsid, (int) st, resp->status);
    }
