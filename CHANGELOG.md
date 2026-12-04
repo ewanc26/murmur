@@ -9,6 +9,8 @@ the GitHub release notes, so keep the `## [x.y.z] - date` headings exact.
 
 ### Changed
 
+- Murmur has its own mark: the starling murmuration from the screens, on the dusk colours, for the icon, the splash screens and the README. It replaces the Cobalt crystal in blue. ([#26](https://github.com/ewanc26/murmur/pull/26))
+
 - Signing in with the OAuth node builds its session through Wolfram, which applies the certificate bundle and the handshake RNG before the session exists. Nothing you see changes. ([#24](https://github.com/ewanc26/murmur/pull/24))
 
 - Colibri reads and writes that go to the AppView now use Wolfram's routed call, which restores the client's own proxy afterwards. Nothing you see changes. Not yet checked on a console. ([#20](https://github.com/ewanc26/murmur/pull/20))
