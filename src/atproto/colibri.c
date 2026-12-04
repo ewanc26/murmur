@@ -1,5 +1,6 @@
 #include "atproto/colibri.h"
 
+#include <wolfram/media_url.h>
 #include <wolfram/time.h>
 
 #include <cJSON.h>
@@ -382,39 +383,13 @@ murmur_colibri_media_key(const char *url, char *out, size_t cap)
 bool
 murmur_colibri_media_variant(const char *url, const char *variant, char *out, size_t cap)
 {
-   if (!url || !variant || !out || cap == 0 || !strchr(url, '?')) {
-      return false;
-   }
-   size_t vl = 0;
-   const char *v = query_param(url, "variant", &vl);
-   int n;
-   if (v) {
-      n = snprintf(out, cap, "%.*s%s%s", (int) (v - url), url, variant, v + vl);
-   } else {
-      const char *hash = strchr(url, '#');
-      size_t head = hash ? (size_t) (hash - url) : strlen(url);
-      n = snprintf(out, cap, "%.*s&variant=%s%s", (int) head, url, variant, hash ? hash : "");
-   }
-   if (n < 0 || (size_t) n >= cap) {
-      out[0] = '\0';
-      return false;
-   }
-   return true;
+   return wf_media_url_set_variant(url, variant, out, cap);
 }
 
 int64_t
 murmur_colibri_media_expiry(const char *url)
 {
-   size_t len = 0;
-   const char *v = query_param(url, "exp", &len);
-   int64_t exp = 0;
-   for (size_t i = 0; v && i < len; i++) {
-      if (v[i] < '0' || v[i] > '9' || exp > INT64_MAX / 10 - 10) {
-         return 0;
-      }
-      exp = exp * 10 + (v[i] - '0');
-   }
-   return exp;
+   return wf_media_url_expiry(url);
 }
 
 static int
