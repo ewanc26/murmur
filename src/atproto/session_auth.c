@@ -218,18 +218,20 @@ murmur_session_run_oauth(const murmur_job_input *in, murmur_job_result *r, murmu
          return;
    }
 
+   /*
+    * Wolfram builds the agent for the pairing (CA bundle, TLS RNG, bearer),
+    * so it never reaches a session without the handshake settings. The host
+    * end-to-end build has no mbedTLS hook to install, so it skips the RNG.
+    */
    murmur_session_teardown_agent();
-   g_session.wf = new_wf_agent(poll.service);
+   wf_tls_rng_fn rng = murmur_rng_mbedtls;
+#ifdef MURMUR_E2E_HOST
+   rng = NULL;
+#endif
+   g_session.wf = wf_agent_new_from_pairing(&poll, g_session.have_ca ? g_session.ca_path : NULL, rng, NULL);
    if (!g_session.wf) {
+      MURMUR_LOGW("session: could not build the agent for the node's session");
       wf_oauth_pair_poll_wipe(&poll);
-      murmur_session_set_message(r, "Could not create a session for the OAuth node.");
-      return;
-   }
-   const wf_status bearer = wf_agent_set_bearer(g_session.wf, poll.token, poll.handle, poll.did);
-   if (bearer != WF_OK) {
-      MURMUR_LOGW("session: the node's session was refused (%d)", (int) bearer);
-      wf_oauth_pair_poll_wipe(&poll);
-      murmur_session_teardown_agent();
       murmur_session_set_message(r, "The OAuth node returned an unusable session.");
       return;
    }
