@@ -188,31 +188,67 @@ def make_splash(width, height, path, mark_scale):
     image.write_png(path)
 
 
+# The logo follows docs/house-style.md: a silhouette of <rect> cells on a 3 by 5
+# grid, one `.logo` fill class in the two house greens. So the flock is
+# rasterised onto that grid, one bird per chevron, and the horizon is left out
+# (it would need a second colour).
+LOGO_CELL_W = 3
+LOGO_CELL_H = 5
+LOGO_COLS = 98          # 294 units wide
+LOGO_ROWS = 28          # 140 units tall
+
+
+def logo_grid():
+    """LOGO_ROWS x LOGO_COLS booleans: True where a bird covers the cell centre."""
+    grid = [[False] * LOGO_COLS for _ in range(LOGO_ROWS)]
+    cx, cy = LOGO_COLS / 2.0, LOGO_ROWS / 2.0
+    half = LOGO_COLS * 0.40
+    span = half * 0.17
+    thick = 1.5
+    for u, v, _depth in flock_birds():
+        bx = cx + u * half
+        by = cy + v * half * 0.45
+        tips = [(bx - span / 2.0, by + span * 0.28), (bx, by - span * 0.22),
+                (bx + span / 2.0, by + span * 0.28)]
+        for (ax, ay), (qx, qy) in [(tips[0], tips[1]), (tips[1], tips[2])]:
+            for row in range(max(0, int(min(ay, qy) - thick) - 1),
+                             min(LOGO_ROWS, int(max(ay, qy) + thick) + 2)):
+                for col in range(max(0, int(min(ax, qx) - thick) - 1),
+                                 min(LOGO_COLS, int(max(ax, qx) + thick) + 2)):
+                    px, py = col + 0.5, row + 0.5
+                    dx, dy = qx - ax, qy - ay
+                    t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)))
+                    if math.hypot(px - (ax + t * dx), py - (ay + t * dy)) <= thick / 2.0:
+                        grid[row][col] = True
+    return grid
+
+
 def write_logo_svg(path):
-    """docs/logo.svg: the flock as strokes, the horizon under it."""
-    width, height = 240, 120
-    birds = []
-    for u, v, depth in flock_birds():
-        cx = width / 2.0 + u * 110.0
-        cy = 52.0 + v * 110.0 * 0.62
-        span = 14.0 * (0.8 + 0.2 * depth)
-        ax, ay = cx - span / 2.0, cy + span * 0.28
-        bx, by = cx, cy - span * 0.22
-        cxr, cyr = cx + span / 2.0, cy + span * 0.28
-        birds.append('<path d="M%.1f %.1fL%.1f %.1fL%.1f %.1f"/>' % (ax, ay, bx, by, cxr, cyr))
+    grid = logo_grid()
+    rects = []
+    for row, cells in enumerate(grid):
+        col = 0
+        while col < LOGO_COLS:
+            if cells[col]:
+                start = col
+                while col < LOGO_COLS and cells[col]:
+                    col += 1
+                rects.append('<rect x="%d" y="%d" width="%d" height="%d"/>' % (
+                    start * LOGO_CELL_W, row * LOGO_CELL_H,
+                    (col - start) * LOGO_CELL_W, LOGO_CELL_H))
+            else:
+                col += 1
     svg = (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" role="img" '
         'aria-label="Murmur logo"><style>@media (prefers-color-scheme: dark) '
-        '{ .flock { stroke: #f3eef8; } } @media (prefers-color-scheme: light), '
-        '(prefers-color-scheme: no-preference) { .flock { stroke: #191733; } }</style>'
-        '<g class="flock" fill="none" stroke-width="2.6" stroke-linecap="round" '
-        'stroke-linejoin="round">%s</g>'
-        '<rect x="0" y="%d" width="%d" height="2" fill="#ffb04a"/></svg>'
-    ) % (width, height, "".join(birds), int(round(height * HORIZON)), width)
+        '{ .logo { fill: #4ade80; } } @media (prefers-color-scheme: light), '
+        '(prefers-color-scheme: no-preference) { .logo { fill: #15803d; } }</style>'
+        '<g class="logo" shape-rendering="crispEdges">%s</g></svg>'
+    ) % (LOGO_COLS * LOGO_CELL_W, LOGO_ROWS * LOGO_CELL_H, "".join(rects))
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as handle:
         handle.write(svg)
-    print("wrote %s (%d birds)" % (path, len(birds)))
+    print("wrote %s (%d rects)" % (path, len(rects)))
 
 
 def main():
