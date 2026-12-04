@@ -212,6 +212,7 @@ Both gaps were closed in Wolfram rather than around it (§8: extend the shared S
 
 - The agent installs **its own** transparent refresh-and-retry. Cobalt's hand-rolled refresh handler is gone; do not add another.
 - `wf_agent_login()` re-points the client at the account's real PDS from `didDoc#atproto_pds`. Cobalt no longer does this itself.
+- An OAuth-node session is not refreshed by the agent. It is built by `wf_agent_new_from_pairing()` from the completed pairing, with the CA bundle and TLS RNG applied before the bearer is set, and the broker owns refresh. Do not build that agent by hand.
 - Because refreshes happen inside a request, `publish_session()` reads credentials back **out of** the agent and runs after every job, not just after sign-in. A channel fetch can rotate the tokens.
 
 Still worth fixing in Wolfram:
