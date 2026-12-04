@@ -297,7 +297,7 @@ the bottom instead.
 
 ### Assets
 
-`tools/gen_assets.py` writes the icon, both splash screens and `docs/logo.svg`. The mark is still Cobalt's cut stone, recoloured; Murmur needs its own, and that is an open design decision for Ewan, not something to draw unasked.
+`tools/gen_assets.py` writes the icon, both splash screens and `docs/logo.svg`. The mark is Murmur's own: the figure-of-eight murmuration the band draws across every screen (`ui/render.c` `build_band`, the same LCG pattern), on the dusk ramp, with the amber horizon line under it. Each surface draws the same flock, so the console and the README carry one mark. Change the flock in `gen_assets.py` and the band together, or the two will stop matching.
 
 ---
 
