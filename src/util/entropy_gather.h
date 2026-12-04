@@ -27,7 +27,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "wolfram/update.h"
+#include "wolfram/sha384.h"
 #include "util/entropy.h"
 
 #ifdef __cplusplus
@@ -43,7 +43,7 @@ extern "C" {
 #define MURMUR_GATHER_CELL 32
 
 typedef struct {
-   wf_sha256 hash;
+   wf_sha384 hash;
    int accepted;
    int cells;
    bool have_last;

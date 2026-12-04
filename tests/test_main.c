@@ -772,8 +772,8 @@ test_entropy_gather(const char *root)
    feed_scribble(&g, 3000, 37, 23, 1000);
    CHECK(murmur_gather_finish(&g, c));
    CHECK(memcmp(a, c, sizeof a) != 0);
-   /* The two halves are not the same bytes. */
-   CHECK(memcmp(a, a + 32, 32) != 0);
+   /* The two halves are not the same bytes (48 from one digest, 16 from the other). */
+   CHECK(memcmp(a, a + 48, 16) != 0);
 
    /* The screen: collects from touch, saves, then asks for a restart. */
    char path[300];
