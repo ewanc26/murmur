@@ -46,7 +46,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: ewanc26/wolfram
-          ref: 947c552999b75b64403127546c14ebb06bbc2e4a  # wolfram main after #315; move to the next release tag
+          ref: v0.52.0
           path: wolfram
       - name: Install host dependencies
         run: |
@@ -85,7 +85,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: ewanc26/wolfram
-          ref: 947c552999b75b64403127546c14ebb06bbc2e4a  # wolfram main after #315; move to the next release tag
+          ref: v0.52.0
           path: wolfram
       - name: Install extra dependencies
         run: |
