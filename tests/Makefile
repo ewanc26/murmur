@@ -74,6 +74,7 @@ $(error No Wolfram checkout at $(WOLFRAM_ROOT). Clone ewanc26/wolfram there, or 
 endif
 WOLFRAM_SOURCES := $(WOLFRAM_ROOT)/src/update/update_core.c \
                    $(WOLFRAM_ROOT)/src/crypto/sha384.c \
+                   $(WOLFRAM_ROOT)/src/media/media_url.c \
                    $(WOLFRAM_ROOT)/src/drag.c $(WOLFRAM_ROOT)/src/failure.c \
                    $(WOLFRAM_ROOT)/src/time.c $(WOLFRAM_ROOT)/src/util.c
 # time.c's datetime check is C++, so it is built apart and the link needs the C++ runtime.
