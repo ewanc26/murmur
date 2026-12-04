@@ -15,7 +15,7 @@
 A native [Colibri](https://colibri.social) client for the Nintendo Wii U, built
 as Aroma homebrew with devkitPro/WUT and SDL2.
 
-**Version 0.1.0**
+**Version 0.2.0**
 
 Colibri is group chat on the AT Protocol: Spaces, each with channels, each
 channel a stream of messages. Murmur puts that on a Wii U, with the TV showing
