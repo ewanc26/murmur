@@ -7,6 +7,10 @@ the GitHub release notes, so keep the `## [x.y.z] - date` headings exact.
 
 ## [Unreleased]
 
+### Changed
+
+- Colibri reads and writes that go to the AppView now use Wolfram's routed call, which restores the client's own proxy afterwards. Nothing you see changes. Not yet checked on a console. ([#20](https://github.com/ewanc26/murmur/pull/20))
+
 ### Added
 
 - Pictures in messages are shown as Colibri lays them out, and X or a tap opens them full size. Videos, recordings and other files show as a line with their name and size, and link previews and forwarded messages are shown too. Tried in Cemu, not yet on a console. ([#18](https://github.com/ewanc26/murmur/pull/18))
