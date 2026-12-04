@@ -7,6 +7,10 @@ the GitHub release notes, so keep the `## [x.y.z] - date` headings exact.
 
 ## [Unreleased]
 
+### Changed
+
+- The first-run seed is derived with SHA-384 rather than SHA-256, which the CNSA 1.0 and 2.0 lists approve. Seeds already on your card are unchanged. ([#22](https://github.com/ewanc26/murmur/issues/22))
+
 ## [0.2.0] - 2026-12-04
 
 ### Changed
