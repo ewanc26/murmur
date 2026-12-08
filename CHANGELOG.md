@@ -7,6 +7,10 @@ the GitHub release notes, so keep the `## [x.y.z] - date` headings exact.
 
 ## [Unreleased]
 
+### Added
+
+- A text channel with something new in it is marked **New** in the channel list, as Colibri reports it. Murmur does not yet mark a channel read on Colibri. ([#14](https://github.com/ewanc26/murmur/issues/14))
+
 ## [0.2.1] - 2026-12-04
 
 ### Changed
