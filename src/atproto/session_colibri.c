@@ -263,12 +263,12 @@ refresh_host_mode(void)
    wf_response resp;
    const wf_status st = call(ROUTE_APPVIEW, MURMUR_NSID_POLYFILL_STATUS, NULL, 0, NULL, &resp);
    g_session.host_mode = (st == WF_OK)
-                            ? murmur_colibri_parse_host_mode(resp.body, resp.body_len)
-                            : MURMUR_HOST_UNKNOWN;
+                            ? wf_colibri_parse_host_mode(resp.body, resp.body_len)
+                            : WF_COLIBRI_HOST_UNKNOWN;
    g_session.host_mode_known = (st == WF_OK);
    wf_response_free(&resp);
    MURMUR_LOGI("colibri: space repos hosted by %s (mode %d)",
-               murmur_colibri_send_via_pds(g_session.host_mode) ? "the PDS" : "the AppView",
+               wf_colibri_write_via_pds(g_session.host_mode) ? "the PDS" : "the AppView",
                (int) g_session.host_mode);
 }
 
@@ -314,7 +314,7 @@ murmur_session_run_send(const murmur_job_input *in, murmur_job_result *r,
    if (!g_session.host_mode_known) {
       refresh_host_mode();
    }
-   bool via_pds = murmur_colibri_send_via_pds(g_session.host_mode);
+   bool via_pds = wf_colibri_write_via_pds(g_session.host_mode);
 
    wf_response resp;
    wf_status st = send_once(via_pds, in->target, rkey, in->text, created_at, &resp);
@@ -325,11 +325,11 @@ murmur_session_run_send(const murmur_job_input *in, murmur_job_result *r,
    if (st == WF_ERR_HTTP) {
       char name[64];
       error_name(&resp, name, sizeof name);
-      if (murmur_colibri_host_mismatch(name, resp.status)) {
+      if (wf_colibri_host_mismatch(name, resp.status)) {
          MURMUR_LOGW("colibri: send went to the wrong host (%s), retrying", name);
          wf_response_free(&resp);
          refresh_host_mode();
-         bool next = murmur_colibri_send_via_pds(g_session.host_mode);
+         bool next = wf_colibri_write_via_pds(g_session.host_mode);
          if (next == via_pds) {
             next = !via_pds;
          }
@@ -452,7 +452,7 @@ murmur_session_begin_messages(const char *channel)
 {
    char canon[MURMUR_SPACE_REF_MAX];
    if (!g_session.initialised || !channel ||
-       !murmur_colibri_canonical_space(channel, canon, sizeof canon) || !canon[0]) {
+       !wf_colibri_canonical_space(channel, canon, sizeof canon) || !canon[0]) {
       return false;
    }
    char account[MURMUR_DID_MAX];
@@ -475,7 +475,7 @@ murmur_session_begin_send(const char *channel, const char *text)
 {
    char canon[MURMUR_SPACE_REF_MAX];
    if (!g_session.initialised || !murmur_colibri_text_valid(text) || !channel ||
-       !murmur_colibri_canonical_space(channel, canon, sizeof canon) || !canon[0]) {
+       !wf_colibri_canonical_space(channel, canon, sizeof canon) || !canon[0]) {
       return false;
    }
    return begin_target(MURMUR_JOB_SEND, canon, text);

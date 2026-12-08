@@ -175,7 +175,7 @@ murmur_colibri_parse_channels(const char *json, size_t len, const char *communit
          continue;
       }
       murmur_channel *c = &out->items[out->count];
-      if (!murmur_colibri_canonical_space(space, c->space, sizeof(c->space))) {
+      if (!wf_colibri_canonical_space(space, c->space, sizeof(c->space))) {
          continue;
       }
       out->count++;
@@ -199,7 +199,7 @@ static int
 find_channel(const murmur_channel_list *list, const char *space)
 {
    char canon[MURMUR_SPACE_REF_MAX];
-   if (!space || !murmur_colibri_canonical_space(space, canon, sizeof canon)) {
+   if (!space || !wf_colibri_canonical_space(space, canon, sizeof canon)) {
       return -1;
    }
    for (int i = 0; i < list->count; i++) {
@@ -581,7 +581,7 @@ murmur_colibri_parse_messages(const char *json, size_t len, const char *channel,
    }
 
    murmur_message_list_reset(out);
-   if (!murmur_colibri_canonical_space(channel, out->channel, sizeof(out->channel))) {
+   if (!wf_colibri_canonical_space(channel, out->channel, sizeof(out->channel))) {
       cJSON_Delete(root);
       return false;
    }
@@ -619,98 +619,11 @@ bool
 murmur_message_list_same_channel(const murmur_message_list *a, const char *channel)
 {
    char canon[MURMUR_SPACE_REF_MAX];
-   return a && channel && murmur_colibri_canonical_space(channel, canon, sizeof(canon)) &&
+   return a && channel && wf_colibri_canonical_space(channel, canon, sizeof(canon)) &&
           strcmp(a->channel, canon) == 0;
 }
 
 /* --- sending --- */
-
-murmur_host_mode
-murmur_colibri_parse_host_mode(const char *json, size_t len)
-{
-   if (!json) {
-      return MURMUR_HOST_UNKNOWN;
-   }
-   cJSON *root = cJSON_ParseWithLength(json, len);
-   const char *mode = cJSON_IsObject(root) ? str_field(root, "mode") : NULL;
-   murmur_host_mode out = MURMUR_HOST_UNKNOWN;
-   if (mode) {
-      if (strcmp(mode, "native") == 0) {
-         out = MURMUR_HOST_NATIVE;
-      } else if (strcmp(mode, "polyfill") == 0) {
-         out = MURMUR_HOST_POLYFILL;
-      } else if (strcmp(mode, "migrating") == 0) {
-         out = MURMUR_HOST_MIGRATING;
-      }
-   }
-   cJSON_Delete(root);
-   return out;
-}
-
-bool
-murmur_colibri_send_via_pds(murmur_host_mode mode)
-{
-   return mode != MURMUR_HOST_POLYFILL && mode != MURMUR_HOST_MIGRATING;
-}
-
-bool
-murmur_colibri_host_mismatch(const char *error, long http_status)
-{
-   if (http_status == 501) {
-      return true;
-   }
-   return error && (strcmp(error, "RepoNotHosted") == 0 ||
-                    strcmp(error, "MethodNotImplemented") == 0 ||
-                    strcmp(error, "SpacesUnsupported") == 0);
-}
-
-#define SPACE_PREFIX "at:space/"
-#define LEGACY_PREFIX "at://"
-
-bool
-murmur_colibri_canonical_space(const char *in, char *out, size_t cap)
-{
-   if (!out || cap == 0) {
-      return false;
-   }
-   out[0] = '\0';
-   if (!in) {
-      return true;
-   }
-
-   /* at://<authority>/space/<rest>, with <rest> of 2 or 5 non-empty segments,
-    * becomes at:space/<authority>/<rest>. Anything else is left alone. */
-   const size_t lp = strlen(LEGACY_PREFIX);
-   if (strncmp(in, LEGACY_PREFIX, lp) == 0) {
-      const char *authority = in + lp;
-      const char *slash = strchr(authority, '/');
-      if (slash && slash > authority && strncmp(slash, "/space/", 7) == 0) {
-         const char *rest = slash + 7;
-         int segments = 1;
-         bool empty = rest[0] == '\0' || rest[0] == '/';
-         for (const char *p = rest; *p; p++) {
-            if (*p == '/') {
-               segments++;
-               if (p[1] == '\0' || p[1] == '/') {
-                  empty = true;
-               }
-            }
-         }
-         if (!empty && (segments == 2 || segments == 5)) {
-            const int n = snprintf(out, cap, "%s%.*s/%s", SPACE_PREFIX,
-                                   (int) (slash - authority), authority, rest);
-            return n >= 0 && (size_t) n < cap;
-         }
-      }
-   }
-
-   const size_t n = strlen(in);
-   if (n >= cap) {
-      return false;
-   }
-   memcpy(out, in, n + 1);
-   return true;
-}
 
 bool
 murmur_colibri_text_valid(const char *text)
