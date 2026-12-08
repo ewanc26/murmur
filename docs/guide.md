@@ -68,6 +68,8 @@ The Space's channels, each with its topic, under the Space's categories in the o
 
 If Colibri cannot send the categories, the channels are listed without them rather than not at all.
 
+A text channel with something new in it says **New** after its name. Murmur reads that from Colibri when it opens the Space. Murmur does not yet tell Colibri that you have read a channel, so opening it here does not clear the mark; it goes when Colibri says nothing is unread.
+
 ## A channel
 
 ![A channel on the TV](mockups/channel-tv.png)

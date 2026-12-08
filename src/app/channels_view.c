@@ -71,7 +71,9 @@ channel_row(int index, murmur_row *out, void *userdata)
    const murmur_channel_list *list = (const murmur_channel_list *) userdata;
    const murmur_channel *c = &list->items[index];
    out->name = c->name;
-   out->tag = c->text ? "" : "Voice";
+   /* A voice channel is named as such; an unread text channel is marked New.
+    * Amber stays for selection, so the mark is plain text. */
+   out->tag = !c->text ? "Voice" : (c->unread ? "New" : "");
    out->caption = c->text ? c->topic : "Voice channels are not supported yet.";
    out->dim = !c->text;
    out->badge = true;

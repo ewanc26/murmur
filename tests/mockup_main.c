@@ -558,6 +558,11 @@ walk(const char *prefix)
    SHOT("spaces");
    press(MURMUR_BTN_CONFIRM);
    expect_screen(MURMUR_SCREEN_CHANNELS, "Channels");
+   /* Read state is never cached, so it is set on the loaded list, as a fresh
+    * listUnreadStatus would: one channel with something new. */
+   SDL_LockMutex(g_session.lock);
+   g_session.channels.items[0].unread = true;
+   SDL_UnlockMutex(g_session.lock);
    SHOT("channels");
    /* Down to the last channel, so the list scrolls and the heading of the
     * section on screen is drawn at its top; then back to #general. */
