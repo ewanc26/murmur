@@ -29,6 +29,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <wolfram/colibri_host.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -224,15 +226,6 @@ typedef struct {
    int count;
 } murmur_message_list;
 
-/* Where the signed-in account's space repos live, from polyfill.getStatus.
- * It decides which method a send uses (Colibri docs, Writing records). */
-typedef enum {
-   MURMUR_HOST_UNKNOWN = 0,
-   MURMUR_HOST_NATIVE,     /* the PDS: com.atproto.space.createRecord */
-   MURMUR_HOST_POLYFILL,   /* the AppView: polyfill.applyWrites */
-   MURMUR_HOST_MIGRATING,  /* the AppView stays authoritative: applyWrites */
-} murmur_host_mode;
-
 void murmur_space_list_reset(murmur_space_list *list);
 void murmur_channel_list_reset(murmur_channel_list *list);
 void murmur_message_list_reset(murmur_message_list *list);
@@ -255,32 +248,6 @@ bool murmur_colibri_parse_channels(const char *json, size_t len, const char *com
  */
 bool murmur_colibri_parse_messages(const char *json, size_t len, const char *channel,
                                    int64_t now, murmur_message_list *out);
-
-/* Parse polyfill.getStatus's `mode`. An unknown value is UNKNOWN. */
-murmur_host_mode murmur_colibri_parse_host_mode(const char *json, size_t len);
-
-/* True when a message should be written to the user's PDS rather than the
- * AppView. Follows Colibri's own client (packages/app/src/data/polyfill/
- * host-mode.ts): POLYFILL and MIGRATING go to the AppView, and everything
- * else -- NATIVE, an unknown mode, or a getStatus that failed -- goes to the
- * PDS. */
-bool murmur_colibri_send_via_pds(murmur_host_mode mode);
-
-/* True when a failed write means "wrong host", so the send should be retried
- * once on the other one. Same test as the client's isHostMismatch: the XRPC
- * error RepoNotHosted, MethodNotImplemented or SpacesUnsupported, or HTTP
- * 501. `error` may be NULL. */
-bool murmur_colibri_host_mismatch(const char *error, long http_status);
-
-/*
- * Rewrite a space reference into the canonical `at:space/...` form. Colibri
- * still accepts and may serve the legacy `at://<authority>/space/...` form
- * (packages/lib/src/protocol/space-ref.ts, canonicalSpaceUri); Wolfram's
- * wf_space_uri_parse only takes the canonical one. Anything that is not a
- * complete space reference or space record URI is copied unchanged. Returns
- * false only when `out` is too small.
- */
-bool murmur_colibri_canonical_space(const char *in, char *out, size_t cap);
 
 /* A message body is sendable: non-empty after trimming, and within the
  * lexicon's 2048 bytes. */

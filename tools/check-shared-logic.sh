@@ -34,5 +34,8 @@ hits=$(grep -rnE 'mbedtls_[a-z0-9_]+\(' "$root" 2>/dev/null |
        grep -vE "^$root/(util/rng\.[ch]|cache/session_store\.c|atproto/atproto\.c|util/entropy\.h):")
 [ -n "$hits" ] && report "crypto belongs in Wolfram (or the allowed RNG/store files)" "$hits"
 
+hits=$(grep -rnE 'murmur_colibri_(send_via_pds|host_mismatch|parse_host_mode|canonical_space)|MURMUR_HOST_(NATIVE|POLYFILL|MIGRATING|UNKNOWN)' "$root" 2>/dev/null)
+[ -n "$hits" ] && report "Colibri write routing and space references are wolfram/colibri_host.h's" "$hits"
+
 [ "$fail" = 0 ] && echo "check-shared-logic ... ok"
 exit "$fail"

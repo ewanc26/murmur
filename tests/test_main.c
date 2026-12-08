@@ -1412,51 +1412,6 @@ test_colibri_grouping(void)
 }
 
 static void
-test_colibri_routing(void)
-{
-   begin("Colibri: write routing");
-   const char *s = "{\"mode\":\"polyfill\"}";
-   CHECK(murmur_colibri_parse_host_mode(s, strlen(s)) == MURMUR_HOST_POLYFILL);
-   s = "{\"mode\":\"native\"}";
-   CHECK(murmur_colibri_parse_host_mode(s, strlen(s)) == MURMUR_HOST_NATIVE);
-   s = "{\"mode\":\"migrating\"}";
-   CHECK(murmur_colibri_parse_host_mode(s, strlen(s)) == MURMUR_HOST_MIGRATING);
-   s = "{\"mode\":\"something-new\"}";
-   CHECK(murmur_colibri_parse_host_mode(s, strlen(s)) == MURMUR_HOST_UNKNOWN);
-
-   /* As Colibri's own client: only polyfill and migrating go to the AppView. */
-   CHECK(!murmur_colibri_send_via_pds(MURMUR_HOST_POLYFILL));
-   CHECK(!murmur_colibri_send_via_pds(MURMUR_HOST_MIGRATING));
-   CHECK(murmur_colibri_send_via_pds(MURMUR_HOST_NATIVE));
-   CHECK(murmur_colibri_send_via_pds(MURMUR_HOST_UNKNOWN));
-
-   CHECK(murmur_colibri_host_mismatch("RepoNotHosted", 400));
-   CHECK(murmur_colibri_host_mismatch("MethodNotImplemented", 400));
-   CHECK(murmur_colibri_host_mismatch("SpacesUnsupported", 400));
-   CHECK(murmur_colibri_host_mismatch(NULL, 501));
-   CHECK(!murmur_colibri_host_mismatch("InvalidRequest", 400));
-   CHECK(!murmur_colibri_host_mismatch(NULL, 500));
-}
-
-static void
-test_colibri_canonical_space(void)
-{
-   begin("Colibri: space reference canonicalisation");
-   char out[MURMUR_SPACE_REF_MAX];
-   CHECK(murmur_colibri_canonical_space(CH_LEGACY, out, sizeof out));
-   CHECK_STR(out, CH_CANON);
-   CHECK(murmur_colibri_canonical_space(CH_CANON, out, sizeof out));
-   CHECK_STR(out, CH_CANON);
-   /* Not a space reference: left alone rather than guessed at. */
-   CHECK(murmur_colibri_canonical_space("at://did:plc:a/app.bsky.feed.post/x", out, sizeof out));
-   CHECK_STR(out, "at://did:plc:a/app.bsky.feed.post/x");
-   CHECK(murmur_colibri_canonical_space("at://did:plc:a/space//x", out, sizeof out));
-   CHECK_STR(out, "at://did:plc:a/space//x");
-   char tiny[8];
-   CHECK(!murmur_colibri_canonical_space(CH_CANON, tiny, sizeof tiny));
-}
-
-static void
 test_colibri_send_body(void)
 {
    begin("Colibri: message bodies");
@@ -1649,8 +1604,6 @@ main(int argc, char **argv)
    test_colibri_media();
    test_media_drawing_helpers();
    test_colibri_grouping();
-   test_colibri_routing();
-   test_colibri_canonical_space();
    test_colibri_send_body();
    test_colibri_cache();
 

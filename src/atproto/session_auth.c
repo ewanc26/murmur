@@ -12,7 +12,7 @@ murmur_session_teardown_agent(void)
       g_session.wf = NULL;
    }
    /* Where the space repos live is the account's: ask again for the next. */
-   g_session.host_mode = MURMUR_HOST_UNKNOWN;
+   g_session.host_mode = WF_COLIBRI_HOST_UNKNOWN;
    g_session.host_mode_known = false;
 }
 

@@ -93,7 +93,7 @@ typedef struct {
 
     /* Worker-only: where the account's space repos live, from
      * polyfill.getStatus. Asked once per sign-in, again on a host mismatch. */
-    murmur_host_mode host_mode;
+    wf_colibri_host_mode host_mode;
     bool host_mode_known;
 
 #ifdef MURMUR_HAS_WOLFRAM
