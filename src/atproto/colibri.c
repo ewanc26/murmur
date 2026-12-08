@@ -1,5 +1,6 @@
 #include "atproto/colibri.h"
 
+#include <wolfram/colibri_typed.h>
 #include <wolfram/media_url.h>
 #include <wolfram/time.h>
 
@@ -92,56 +93,43 @@ murmur_colibri_parse_spaces(const char *json, size_t len, murmur_space_list *out
    if (!json || !out) {
       return false;
    }
-   cJSON *root = cJSON_ParseWithLength(json, len);
-   if (!cJSON_IsObject(root)) {
-      cJSON_Delete(root);
-      return false;
-   }
-   const cJSON *communities = array_field(root, "communities");
-   if (!communities) {
-      cJSON_Delete(root);
+   /* The body is parsed by Wolfram into owned entries; this copies them into
+    * the fixed-size list, applying Murmur's limits. Entries Wolfram keeps but
+    * that do not fit are skipped here, as before. */
+   wf_colibri_community_list list;
+   if (wf_colibri_parse_communities(json, len, &list) != WF_OK) {
       return false;
    }
 
    murmur_space_list_reset(out);
-   const cJSON *item;
-   cJSON_ArrayForEach(item, communities) {
-      if (out->count >= MURMUR_SPACES_MAX) {
-         break;
-      }
-      const char *did = str_field(item, "did");
-      const char *name = str_field(item, "name");
-      if (!fits(did, MURMUR_ACTOR_DID_MAX) || !name) {
+   for (size_t i = 0; i < list.count && out->count < MURMUR_SPACES_MAX; i++) {
+      const wf_colibri_community *c = &list.items[i];
+      /* Communities need a name; an unavailable Space is named by its DID. */
+      if (c->unavailable || !fits(c->did, MURMUR_ACTOR_DID_MAX) || !c->name) {
          continue;
       }
       murmur_space *s = &out->items[out->count++];
-      copy_str(s->did, sizeof(s->did), did);
-      copy_str(s->name, sizeof(s->name), name);
-      copy_str(s->handle, sizeof(s->handle), str_field(item, "handle"));
-      copy_str(s->managing_app, sizeof(s->managing_app), str_field(item, "managingApp"));
+      copy_str(s->did, sizeof(s->did), c->did);
+      copy_str(s->name, sizeof(s->name), c->name);
+      copy_str(s->handle, sizeof(s->handle), c->handle);
+      copy_str(s->managing_app, sizeof(s->managing_app), c->managing_app);
    }
 
    /* Joined Spaces whose AppView did not answer carry only a DID. They stay
     * in the list, named by DID, so the person can see they exist. */
-   const cJSON *unavailable = array_field(root, "unavailable");
-   if (unavailable) {
-      cJSON_ArrayForEach(item, unavailable) {
-         if (out->count >= MURMUR_SPACES_MAX) {
-            break;
-         }
-         const char *did = str_field(item, "did");
-         if (!fits(did, MURMUR_ACTOR_DID_MAX)) {
-            continue;
-         }
-         murmur_space *s = &out->items[out->count++];
-         copy_str(s->did, sizeof(s->did), did);
-         copy_str(s->name, sizeof(s->name), did);
-         copy_str(s->managing_app, sizeof(s->managing_app), str_field(item, "managingApp"));
-         s->unavailable = true;
+   for (size_t i = 0; i < list.count && out->count < MURMUR_SPACES_MAX; i++) {
+      const wf_colibri_community *c = &list.items[i];
+      if (!c->unavailable || !fits(c->did, MURMUR_ACTOR_DID_MAX)) {
+         continue;
       }
+      murmur_space *s = &out->items[out->count++];
+      copy_str(s->did, sizeof(s->did), c->did);
+      copy_str(s->name, sizeof(s->name), c->did);
+      copy_str(s->managing_app, sizeof(s->managing_app), c->managing_app);
+      s->unavailable = true;
    }
 
-   cJSON_Delete(root);
+   wf_colibri_community_list_free(&list);
    return true;
 }
 
