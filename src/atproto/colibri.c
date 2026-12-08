@@ -142,41 +142,33 @@ murmur_colibri_parse_channels(const char *json, size_t len, const char *communit
    if (!json || !out) {
       return false;
    }
-   cJSON *root = cJSON_ParseWithLength(json, len);
-   const cJSON *channels = cJSON_IsObject(root) ? array_field(root, "channels") : NULL;
-   if (!channels) {
-      cJSON_Delete(root);
+   /* Wolfram parses the body into owned entries with canonical space
+    * references. This copies them into the fixed-size list, applying
+    * Murmur's limits and reading the text-channel type. */
+   wf_colibri_channel_list list;
+   if (wf_colibri_parse_channels(json, len, &list) != WF_OK) {
       return false;
    }
 
    murmur_channel_list_reset(out);
    copy_str(out->community, sizeof(out->community), community);
-   const cJSON *item;
-   cJSON_ArrayForEach(item, channels) {
-      if (out->count >= MURMUR_CHANNELS_MAX) {
-         break;
-      }
-      const char *space = str_field(item, "space");
-      const char *name = str_field(item, "name");
-      const char *type = str_field(item, "type");
-      if (!fits(space, MURMUR_SPACE_REF_MAX) || !name) {
+   for (size_t i = 0; i < list.count && out->count < MURMUR_CHANNELS_MAX; i++) {
+      const wf_colibri_channel *ch = &list.items[i];
+      if (!fits(ch->space, MURMUR_SPACE_REF_MAX)) {
          continue;
       }
-      murmur_channel *c = &out->items[out->count];
-      if (!wf_colibri_canonical_space(space, c->space, sizeof(c->space))) {
-         continue;
-      }
-      out->count++;
-      copy_str(c->name, sizeof(c->name), name);
-      copy_str(c->topic, sizeof(c->topic), str_field(item, "description"));
-      const char *category = str_field(item, "category");
+      murmur_channel *c = &out->items[out->count++];
+      copy_str(c->space, sizeof(c->space), ch->space);
+      copy_str(c->name, sizeof(c->name), ch->name);
+      copy_str(c->topic, sizeof(c->topic), ch->description);
+      const char *category = ch->category;
       copy_str(c->category_rkey, sizeof(c->category_rkey),
                fits(category, MURMUR_RKEY_MAX) ? category : "");
       c->category[0] = '\0';
-      c->text = type && strcmp(type, MURMUR_NSID_CHANNEL_TEXT) == 0;
+      c->text = ch->type && strcmp(ch->type, MURMUR_NSID_CHANNEL_TEXT) == 0;
    }
 
-   cJSON_Delete(root);
+   wf_colibri_channel_list_free(&list);
    return true;
 }
 
