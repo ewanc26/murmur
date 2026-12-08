@@ -166,9 +166,33 @@ murmur_colibri_parse_channels(const char *json, size_t len, const char *communit
                fits(category, MURMUR_RKEY_MAX) ? category : "");
       c->category[0] = '\0';
       c->text = ch->type && strcmp(ch->type, MURMUR_NSID_CHANNEL_TEXT) == 0;
+      c->unread = false;
    }
 
    wf_colibri_channel_list_free(&list);
+   return true;
+}
+
+/* --- Unread --- */
+
+bool
+murmur_colibri_apply_unread(const char *json, size_t len, murmur_channel_list *list)
+{
+   if (!json || !list) {
+      return false;
+   }
+   wf_colibri_unread_list statuses;
+   if (wf_colibri_parse_unread_statuses(json, len, &statuses) != WF_OK) {
+      return false;
+   }
+   for (size_t i = 0; i < statuses.count; i++) {
+      for (int c = 0; c < list->count; c++) {
+         if (strcmp(list->items[c].space, statuses.items[i].channel) == 0) {
+            list->items[c].unread = statuses.items[i].has_unread;
+         }
+      }
+   }
+   wf_colibri_unread_list_free(&statuses);
    return true;
 }
 

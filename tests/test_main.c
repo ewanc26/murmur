@@ -1079,6 +1079,33 @@ test_colibri_spaces(void)
 }
 
 static void
+test_colibri_unread(void)
+{
+   begin("Colibri: unread state");
+   murmur_channel_list list;
+   const char *channels =
+      "{\"channels\":["
+      "{\"space\":\"" CH_CANON "\",\"name\":\"general\"},"
+      "{\"space\":\"" CH_CANON "2\",\"name\":\"quiet\"}]}";
+   CHECK(murmur_colibri_parse_channels(channels, strlen(channels), "did:plc:owner", &list));
+   CHECK(!list.items[0].unread && !list.items[1].unread);
+
+   /* The legacy form in a status matches the canonical channel it names. */
+   const char *status =
+      "{\"statuses\":["
+      "{\"channel\":\"at://did:plc:owner/space/social.colibri.beta.community/abc\","
+      "\"hasUnread\":true,\"unreadMentions\":1},"
+      "{\"channel\":\"at:space/did:plc:other/x/y\",\"hasUnread\":true,\"unreadMentions\":0}]}";
+   CHECK(murmur_colibri_apply_unread(status, strlen(status), &list));
+   CHECK(list.items[0].unread);
+   CHECK(!list.items[1].unread);
+
+   /* A body that is not a status list leaves the flags as they were. */
+   CHECK(!murmur_colibri_apply_unread("{\"statuses\":{}}", 17, &list));
+   CHECK(list.items[0].unread);
+}
+
+static void
 test_colibri_channels(void)
 {
    begin("Colibri: listChannels");
@@ -1599,6 +1626,7 @@ main(int argc, char **argv)
    test_signin_validation();
    test_colibri_spaces();
    test_colibri_channels();
+   test_colibri_unread();
    test_colibri_categories();
    test_colibri_messages();
    test_colibri_media();

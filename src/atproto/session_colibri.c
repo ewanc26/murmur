@@ -186,14 +186,29 @@ murmur_session_run_channels(const murmur_job_input *in, murmur_job_result *r,
 
    char account[MURMUR_DID_MAX];
    SDL_LockMutex(g_session.lock);
+   snprintf(account, sizeof account, "%s", g_session.did);
+   SDL_UnlockMutex(g_session.lock);
+   /* Saved before read state is applied, so the cache never holds it. */
+   murmur_colibri_cache_save_channels(account, list);
+
+   /* Read state is a third call, as in Colibri's client. A failure leaves the
+    * channels unmarked: it is logged, never shown as an error. */
+   const wf_status ust = call(ROUTE_APPVIEW, MURMUR_NSID_LIST_UNREAD, params, 1, NULL, &resp);
+   publish_after();
+   if (ust != WF_OK) {
+      MURMUR_LOGW("colibri: unread state unavailable (status %d), channels left read", (int) ust);
+   } else if (!murmur_colibri_apply_unread(resp.body, resp.body_len, list)) {
+      MURMUR_LOGW("colibri: unread response unreadable, channels left read");
+   }
+   wf_response_free(&resp);
+
+   SDL_LockMutex(g_session.lock);
    /* Only replace what is on screen if it is still this Space. */
    if (strcmp(g_session.channels.community, in->target) == 0) {
       g_session.channels = *list;
    }
-   snprintf(account, sizeof account, "%s", g_session.did);
    SDL_UnlockMutex(g_session.lock);
 
-   murmur_colibri_cache_save_channels(account, list);
    free(list);
    r->ok = true;
 }
