@@ -238,6 +238,9 @@ murmur_colibri_cache_save_channels(const char *account, const murmur_channel_lis
       cJSON_AddStringToObject(o, "category", c->category);
       cJSON_AddStringToObject(o, "categoryKey", c->category_rkey);
       cJSON_AddBoolToObject(o, "text", c->text);
+      /* Last-known unread state; a file from before it has none, so no marker. */
+      cJSON_AddBoolToObject(o, "unread", c->unread);
+      cJSON_AddNumberToObject(o, "mentions", c->mentions);
       cJSON_AddItemToArray(items, o);
    }
    return write_root(path, root);
@@ -275,6 +278,10 @@ murmur_colibri_cache_load_channels(const char *account, const char *community,
       copy_str(c->category, sizeof c->category, str_of(o, "category"));
       copy_str(c->category_rkey, sizeof c->category_rkey, str_of(o, "categoryKey"));
       c->text = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o, "text"));
+      c->unread = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o, "unread"));
+      const cJSON *mentions = cJSON_GetObjectItemCaseSensitive(o, "mentions");
+      c->mentions = cJSON_IsNumber(mentions) && mentions->valuedouble > 0
+         ? (mentions->valuedouble > 99 ? 99 : (int) mentions->valuedouble) : 0;
    }
    cJSON_Delete(root);
    return true;

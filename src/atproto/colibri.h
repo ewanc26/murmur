@@ -45,6 +45,9 @@ extern "C" {
 /* Not in Wolfram (no social.colibri.* lexicon is). From colibri-social/api,
  * packages/lexicons/lexicons/social/colibri/beta/community/listCategories.json. */
 #define MURMUR_NSID_LIST_CATEGORIES  "social.colibri.beta.community.listCategories"
+/* Not in Wolfram as a call (its parser is wf_colibri_parse_unread_statuses).
+ * From colibri-social/api, packages/lexicons/lexicons/social/colibri/beta/channel/listUnreadStatus.json. */
+#define MURMUR_NSID_LIST_UNREAD      "social.colibri.beta.channel.listUnreadStatus"
 #define MURMUR_NSID_LIST_MESSAGES    "social.colibri.beta.channel.listMessages"
 #define MURMUR_NSID_POLYFILL_STATUS  "social.colibri.beta.polyfill.getStatus"
 #define MURMUR_NSID_POLYFILL_WRITES  "social.colibri.beta.polyfill.applyWrites"
@@ -104,6 +107,10 @@ typedef struct {
    char category_rkey[MURMUR_RKEY_MAX];
    /* A text channel. Voice channels are listed but cannot be opened. */
    bool text;
+   /* From listUnreadStatus, applied after the list is parsed. Cached as last
+    * known; the next fetch replaces them. */
+   bool unread;
+   int mentions;
 } murmur_channel;
 
 typedef struct {
@@ -282,6 +289,16 @@ char *murmur_colibri_send_body(bool via_pds, const char *channel, const char *re
  * false, leaving `list` as it was, when the response cannot be read.
  */
 bool murmur_colibri_apply_categories(const char *json, size_t len, murmur_channel_list *list);
+
+/*
+ * Mark each channel in `list` with its unread state from a listUnreadStatus
+ * response. Every channel is first cleared, so a status that is no longer
+ * listed clears the marker. Statuses are matched on canonical space refs, so
+ * a legacy at:// form still matches. Statuses for channels not in the list
+ * are ignored. Returns false, leaving `list` as it was, when the response
+ * cannot be read.
+ */
+bool murmur_colibri_apply_unread(const char *json, size_t len, murmur_channel_list *list);
 
 /*
  * Grouping, as Colibri's client does it (packages/ui/src/utils/message-groups.ts):

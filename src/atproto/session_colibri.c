@@ -196,6 +196,23 @@ murmur_session_run_channels(const murmur_job_input *in, murmur_job_result *r,
    }
    wf_response_free(&resp);
 
+   /* Unread state is a third read, also best effort: without it the list
+    * simply shows no markers, which is never shown as an error. Murmur only
+    * reads it; it does not write read cursors. */
+   const wf_xrpc_param unread_params[] = {
+      { "community", in->target },
+      { "limit", "64" },
+   };
+   const wf_status ust =
+      call(ROUTE_APPVIEW, MURMUR_NSID_LIST_UNREAD, unread_params, 2, NULL, &resp);
+   publish_after();
+   if (ust != WF_OK) {
+      MURMUR_LOGW("colibri: unread state unavailable (status %d), no markers", (int) ust);
+   } else if (!murmur_colibri_apply_unread(resp.body, resp.body_len, list)) {
+      MURMUR_LOGW("colibri: unread response unreadable, no markers");
+   }
+   wf_response_free(&resp);
+
    char account[MURMUR_DID_MAX];
    SDL_LockMutex(g_session.lock);
    /* Only replace what is on screen if it is still this Space. */

@@ -432,12 +432,13 @@ seed_cache(void)
    snprintf(ch.community, sizeof ch.community, "%s", SPACE_DID);
    /* Already in the order apply_categories leaves it: no category first,
     * then each category's channels. */
-   static const struct { const char *rkey, *name, *topic, *category; bool text; } cs[] = {
-      { "general", "general", "Anything with feathers", "", true },
-      { "sightings", "sightings", "What you saw, where and when", "In the field", true },
-      { "photos", "photos", "Pictures, with species if you know it", "In the field", true },
-      { "gear", "gear", "Binoculars, scopes and field guides", "Kit", true },
-      { "dawn-chorus", "dawn-chorus", "", "Kit", false },
+   /* unread: a dot; mentions: a count in a chip (both from listUnreadStatus). */
+   static const struct { const char *rkey, *name, *topic, *category; bool text; bool unread; int mentions; } cs[] = {
+      { "general", "general", "Anything with feathers", "", true, false, 0 },
+      { "sightings", "sightings", "What you saw, where and when", "In the field", true, true, 3 },
+      { "photos", "photos", "Pictures, with species if you know it", "In the field", true, true, 0 },
+      { "gear", "gear", "Binoculars, scopes and field guides", "Kit", true, false, 0 },
+      { "dawn-chorus", "dawn-chorus", "", "Kit", false, false, 0 },
    };
    for (size_t i = 0; i < sizeof cs / sizeof cs[0]; i++) {
       murmur_channel *c = &ch.items[ch.count++];
@@ -447,6 +448,8 @@ seed_cache(void)
       snprintf(c->topic, sizeof c->topic, "%s", cs[i].topic);
       snprintf(c->category, sizeof c->category, "%s", cs[i].category);
       c->text = cs[i].text;
+      c->unread = cs[i].unread;
+      c->mentions = cs[i].mentions;
    }
    murmur_colibri_cache_save_channels(ME_DID, &ch);
 

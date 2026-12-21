@@ -2,6 +2,7 @@
 
 #include "ui/theme.h"
 
+#include <stdio.h>
 #include <string.h>
 
 /* Every row is the same height: a name line and a caption line. A list whose
@@ -91,6 +92,36 @@ draw_badge(murmur_render *r, const murmur_row *row, const SDL_Rect *rect, const 
    return side + m->pad_tile;
 }
 
+/* Draws the unread marker at the right edge and returns the width it took,
+ * gap included, or 0 when there is none. */
+static int
+draw_marker(murmur_render *r, const murmur_row *row, const SDL_Rect *rect,
+            const murmur_metrics *m, int caption_h)
+{
+   if (!row->unread && row->mentions <= 0) {
+      return 0;
+   }
+   const int cy = rect->y + rect->h / 2;
+   const int right = rect->x + rect->w - m->pad_tile;
+   if (row->mentions > 0) {
+      char count[8];
+      snprintf(count, sizeof count, "%d", row->mentions > 99 ? 99 : row->mentions);
+      int text_w = 0;
+      murmur_text_size(r, MURMUR_FONT_CAPTION, count, &text_w, NULL);
+      const int h = caption_h + m->line_gap;
+      const int w = text_w + h / 2 > h ? text_w + h / 2 : h;
+      const SDL_Rect chip = { right - w, cy - h / 2, w, h };
+      murmur_fill_rounded_rect(r, &chip, h / 2, MURMUR_COLOUR_TEXT);
+      murmur_draw_text(r, MURMUR_FONT_CAPTION, count, chip.x + (w - text_w) / 2,
+                       chip.y + (h - caption_h) / 2, MURMUR_COLOUR_TILE);
+      return w + m->pad_tile / 2;
+   }
+   const int d = caption_h / 2 > 6 ? caption_h / 2 : 6;
+   const SDL_Rect dot = { right - d, cy - d / 2, d, d };
+   murmur_fill_rounded_rect(r, &dot, d / 2, MURMUR_COLOUR_TEXT);
+   return d + m->pad_tile / 2;
+}
+
 static void
 draw_row(murmur_render *r, const murmur_row *row, const SDL_Rect *rect, bool focused,
          const murmur_metrics *m)
@@ -100,7 +131,8 @@ draw_row(murmur_render *r, const murmur_row *row, const SDL_Rect *rect, bool foc
    const int caption_h = murmur_font_line_height(r, MURMUR_FONT_CAPTION);
    const int body_h = murmur_font_line_height(r, MURMUR_FONT_BODY);
    const int left = rect->x + m->pad_tile + draw_badge(r, row, rect, m);
-   const int right = rect->x + rect->w - m->pad_tile;
+   const int right = rect->x + rect->w - m->pad_tile -
+                     draw_marker(r, row, rect, m, caption_h);
    const bool has_caption = row->caption && row->caption[0];
    const int content_h = body_h + (has_caption ? caption_h + m->line_gap : 0);
    int y = rect->y + (rect->h - content_h) / 2;
