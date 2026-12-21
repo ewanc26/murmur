@@ -1149,6 +1149,44 @@ test_colibri_categories(void)
 }
 
 static void
+test_colibri_unread(void)
+{
+   begin("Colibri: listUnreadStatus marks");
+   /* Three channels. a is unread with two mentions, written in the legacy
+    * form the AppView may serve; b has nothing unread; c is not listed by
+    * the status response at all. */
+   murmur_channel_list list;
+   const char *channels =
+      "{\"channels\":["
+      "{\"space\":\"" CH_CANON "a\",\"name\":\"a\",\"type\":\"social.colibri.beta.channel.text\"},"
+      "{\"space\":\"" CH_CANON "b\",\"name\":\"b\",\"type\":\"social.colibri.beta.channel.text\"},"
+      "{\"space\":\"" CH_CANON "c\",\"name\":\"c\",\"type\":\"social.colibri.beta.channel.text\"}]}";
+   CHECK(murmur_colibri_parse_channels(channels, strlen(channels), "did:plc:owner", &list));
+   CHECK(!list.items[0].unread && list.items[0].mentions == 0);
+
+   const char *status =
+      "{\"statuses\":["
+      "{\"channel\":\"" CH_LEGACY "a\",\"hasUnread\":true,\"unreadMentions\":2},"
+      "{\"channel\":\"" CH_CANON "b\",\"hasUnread\":false,\"unreadMentions\":0},"
+      "{\"channel\":\"" CH_CANON "gone\",\"hasUnread\":true,\"unreadMentions\":5},"
+      "{\"hasUnread\":true,\"unreadMentions\":1}]}";
+   CHECK(murmur_colibri_apply_unread(status, strlen(status), &list));
+   CHECK(list.items[0].unread && list.items[0].mentions == 2);
+   CHECK(!list.items[1].unread && list.items[1].mentions == 0);
+   CHECK(!list.items[2].unread && list.items[2].mentions == 0);
+
+   /* A later response that no longer lists a clears its marker. */
+   const char *empty = "{\"statuses\":[]}";
+   CHECK(murmur_colibri_apply_unread(empty, strlen(empty), &list));
+   CHECK(!list.items[0].unread && list.items[0].mentions == 0);
+
+   /* An unreadable response leaves the markers as they were. */
+   CHECK(murmur_colibri_apply_unread(status, strlen(status), &list));
+   CHECK(!murmur_colibri_apply_unread("{\"nope\":1}", 10, &list));
+   CHECK(list.items[0].unread && list.items[0].mentions == 2);
+}
+
+static void
 test_colibri_messages(void)
 {
    begin("Colibri: listMessages");
@@ -1489,11 +1527,14 @@ test_colibri_cache(void)
    snprintf(ch.items[0].space, sizeof ch.items[0].space, CH_CANON);
    snprintf(ch.items[0].name, sizeof ch.items[0].name, "general");
    ch.items[0].text = true;
+   ch.items[0].unread = true;
+   ch.items[0].mentions = 4;
    snprintf(ch.items[0].category, sizeof ch.items[0].category, "Talk");
    snprintf(ch.items[0].category_rkey, sizeof ch.items[0].category_rkey, "talk");
    CHECK(murmur_colibri_cache_save_channels("did:plc:me", &ch));
    CHECK(murmur_colibri_cache_load_channels("did:plc:me", "did:plc:a", &ch_in));
    CHECK(ch_in.count == 1 && ch_in.items[0].text);
+   CHECK(ch_in.items[0].unread && ch_in.items[0].mentions == 4);
    CHECK_STR(ch_in.items[0].space, CH_CANON);
    CHECK_STR(ch_in.items[0].category, "Talk");
    CHECK_STR(ch_in.items[0].category_rkey, "talk");
@@ -1600,6 +1641,7 @@ main(int argc, char **argv)
    test_colibri_spaces();
    test_colibri_channels();
    test_colibri_categories();
+   test_colibri_unread();
    test_colibri_messages();
    test_colibri_media();
    test_media_drawing_helpers();

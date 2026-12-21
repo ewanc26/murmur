@@ -7,6 +7,10 @@ the GitHub release notes, so keep the `## [x.y.z] - date` headings exact.
 
 ## [Unreleased]
 
+### Added
+
+- Channels with unread messages have a dot at their right edge, and a count in a chip when messages mention you, as Colibri reports them. Murmur only reads this state; it does not mark channels read yet. ([#14](https://github.com/ewanc26/murmur/issues/14))
+
 ### Fixed
 
 - A send to a PDS that does not serve Spaces writes now retries on the AppView, as Colibri's own client does, instead of failing with "No service configured for com.atproto.space.". ([#36](https://github.com/ewanc26/murmur/issues/36))

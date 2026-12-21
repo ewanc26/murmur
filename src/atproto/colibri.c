@@ -739,3 +739,35 @@ murmur_colibri_day_label(int64_t when, int64_t now, char *out, size_t cap)
    };
    snprintf(out, cap, "%d %s %lld", d, MONTHS[m - 1], y);
 }
+
+/* --- Unread --- */
+
+bool
+murmur_colibri_apply_unread(const char *json, size_t len, murmur_channel_list *list)
+{
+   if (!json || !list) {
+      return false;
+   }
+   wf_colibri_unread_list statuses;
+   if (wf_colibri_parse_unread_statuses(json, len, &statuses) != WF_OK) {
+      return false;
+   }
+
+   for (int i = 0; i < list->count; i++) {
+      list->items[i].unread = false;
+      list->items[i].mentions = 0;
+   }
+   for (size_t i = 0; i < statuses.count; i++) {
+      const wf_colibri_unread_status *s = &statuses.items[i];
+      const int at = find_channel(list, s->channel);
+      if (at < 0) {
+         continue;
+      }
+      list->items[at].unread = s->has_unread;
+      list->items[at].mentions = s->unread_mentions > 0
+         ? (s->unread_mentions > 99 ? 99 : (int) s->unread_mentions) : 0;
+   }
+
+   wf_colibri_unread_list_free(&statuses);
+   return true;
+}

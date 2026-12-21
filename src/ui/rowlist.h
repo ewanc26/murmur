@@ -40,6 +40,12 @@ typedef struct {
     * and above the first row on screen, so a scrolled list still says which
     * section it is in. Rows with one heading must be adjacent. */
    const char *section;
+
+   /* A marker at the row's right edge: a dot for unread messages, and a
+    * count of unread mentions in a chip. Both use the text colours, never
+    * the accent, which means selected. Nothing is drawn when neither is set. */
+   bool unread;
+   int mentions;
 } murmur_row;
 
 typedef void (*murmur_row_fn)(int index, murmur_row *out, void *userdata);
