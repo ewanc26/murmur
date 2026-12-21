@@ -7,6 +7,10 @@ the GitHub release notes, so keep the `## [x.y.z] - date` headings exact.
 
 ## [Unreleased]
 
+### Fixed
+
+- Murmur retries a send on Colibri's AppView when your PDS says it does not serve Spaces, as Colibri's own client does. ([#36](https://github.com/ewanc26/murmur/issues/36))
+
 ## [0.2.1] - 2026-12-04
 
 ### Changed

@@ -1,5 +1,6 @@
 #include "atproto/colibri.h"
 
+#include <wolfram/colibri_host.h>
 #include <wolfram/colibri_typed.h>
 #include <wolfram/media_url.h>
 #include <wolfram/time.h>
@@ -591,6 +592,12 @@ murmur_colibri_text_valid(const char *text)
       }
    }
    return false;
+}
+
+bool
+murmur_colibri_send_retry(const char *error, const char *message, long status)
+{
+   return wf_colibri_host_mismatch(error, status) || wf_colibri_space_unserved(error, message);
 }
 
 char *

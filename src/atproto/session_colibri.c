@@ -44,17 +44,26 @@ call(route where, const char *nsid, const wf_xrpc_param *params, size_t count,
    return st;
 }
 
-/* The XRPC error name of a failed response, or "" -- for deciding, never for
- * the screen. */
+/* The XRPC error name and message of a failed response, or "" -- for deciding
+ * a retry, never for the screen. Never log the message beside a body. */
 static void
-error_name(const wf_response *resp, char *out, size_t cap)
+error_info(const wf_response *resp, char *name_out, size_t name_cap,
+           char *msg_out, size_t msg_cap)
 {
-   out[0] = '\0';
+   name_out[0] = '\0';
+   msg_out[0] = '\0';
    char *name = NULL;
-   if (wf_xrpc_error(resp, &name, NULL) == WF_OK && name) {
-      snprintf(out, cap, "%s", name);
+   char *msg = NULL;
+   if (wf_xrpc_error(resp, &name, &msg) == WF_OK) {
+      if (name) {
+         snprintf(name_out, name_cap, "%s", name);
+      }
+      if (msg) {
+         snprintf(msg_out, msg_cap, "%s", msg);
+      }
    }
    free(name);
+   free(msg);
 }
 
 /* Fail with a message: Colibri's own wording when it sent some, otherwise
@@ -324,8 +333,9 @@ murmur_session_run_send(const murmur_job_input *in, murmur_job_result *r,
     * once more; so does Murmur, on the other host if the mode does not say. */
    if (st == WF_ERR_HTTP) {
       char name[64];
-      error_name(&resp, name, sizeof name);
-      if (wf_colibri_host_mismatch(name, resp.status)) {
+      char msg[160];
+      error_info(&resp, name, sizeof name, msg, sizeof msg);
+      if (murmur_colibri_send_retry(name, msg, resp.status)) {
          MURMUR_LOGW("colibri: send went to the wrong host (%s), retrying", name);
          wf_response_free(&resp);
          refresh_host_mode();
