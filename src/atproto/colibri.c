@@ -324,40 +324,10 @@ murmur_colibri_media_kind(const char *mime)
    return MURMUR_MEDIA_FILE;
 }
 
-/* The raw (still percent-encoded) value of query parameter `name`, as a
- * pointer into `url` and a length, or NULL. */
-static const char *
-query_param(const char *url, const char *name, size_t *len)
-{
-   const char *q = url ? strchr(url, '?') : NULL;
-   size_t nlen = strlen(name);
-   while (q) {
-      q++;
-      const char *end = q + strcspn(q, "&#");
-      if ((size_t) (end - q) > nlen && strncmp(q, name, nlen) == 0 && q[nlen] == '=') {
-         *len = (size_t) (end - q) - nlen - 1;
-         return q + nlen + 1;
-      }
-      q = *end == '&' ? end : NULL;
-   }
-   return NULL;
-}
-
 bool
 murmur_colibri_media_key(const char *url, char *out, size_t cap)
 {
-   size_t dl = 0, cl = 0;
-   const char *did = query_param(url, "did", &dl);
-   const char *cid = query_param(url, "cid", &cl);
-   if (!out || cap == 0) {
-      return false;
-   }
-   out[0] = '\0';
-   if (!did || !cid || dl == 0 || cl == 0 || dl + cl + 2 > cap) {
-      return false;
-   }
-   snprintf(out, cap, "%.*s %.*s", (int) dl, did, (int) cl, cid);
-   return true;
+   return wf_media_url_key(url, out, cap);
 }
 
 bool
