@@ -57,6 +57,18 @@ error_name(const wf_response *resp, char *out, size_t cap)
    free(name);
 }
 
+/* The XRPC error message of a failed response, or "" -- for deciding only. */
+static void
+error_message(const wf_response *resp, char *out, size_t cap)
+{
+   out[0] = '\0';
+   char *message = NULL;
+   if (wf_xrpc_error(resp, NULL, &message) == WF_OK && message) {
+      snprintf(out, cap, "%s", message);
+   }
+   free(message);
+}
+
 /* Fail with a message: Colibri's own wording when it sent some, otherwise
  * the shared classification. */
 static void
@@ -324,9 +336,16 @@ murmur_session_run_send(const murmur_job_input *in, murmur_job_result *r,
     * once more; so does Murmur, on the other host if the mode does not say. */
    if (st == WF_ERR_HTTP) {
       char name[64];
+      char message[256];
       error_name(&resp, name, sizeof name);
-      if (wf_colibri_host_mismatch(name, resp.status)) {
-         MURMUR_LOGW("colibri: send went to the wrong host (%s), retrying", name);
+      error_message(&resp, message, sizeof message);
+      /* A stock PDS answers a Spaces write it does not serve as an
+       * InvalidRequest whose message names com.atproto.space.*; that is the
+       * same wrong-host case as the named errors (Colibri's isSpaceMethodUnserved). */
+      if (wf_colibri_host_mismatch(name, resp.status) ||
+          wf_colibri_space_unserved(name, message)) {
+         MURMUR_LOGW("colibri: send went to the wrong host (%s), retrying",
+                     name[0] ? name : "unserved Spaces methods");
          wf_response_free(&resp);
          refresh_host_mode();
          bool next = wf_colibri_write_via_pds(g_session.host_mode);

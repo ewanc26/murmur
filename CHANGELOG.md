@@ -7,6 +7,10 @@ the GitHub release notes, so keep the `## [x.y.z] - date` headings exact.
 
 ## [Unreleased]
 
+### Fixed
+
+- A send to a PDS that does not serve Spaces writes now retries on the AppView, as Colibri's own client does, instead of failing with "No service configured for com.atproto.space.". ([#36](https://github.com/ewanc26/murmur/issues/36))
+
 ## [0.2.1] - 2026-12-04
 
 ### Changed
