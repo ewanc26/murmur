@@ -84,7 +84,7 @@ WOLFRAM_CXX_OBJ := $(OUT)/wf_syntax.o
 CXXRT := $(if $(filter Darwin,$(shell uname -s)),-lc++,-lstdc++)
 
 CFLAGS  := -std=gnu11 -g -O1 -Wall -Wextra -I$(SRC) -I$(WOLFRAM_ROOT)/include $(SDL_CFLAGS) $(CJSON_CFLAGS) $(CURL_CFLAGS) \
-           -include $(CURDIR)/host_sdl_compat.h
+           -include host_sdl_compat.h
 LDLIBS  := $(SDL_LIBS) $(CURL_LIBS) -lmbedcrypto -lm -lpthread
 
 #---------------------------------------------------------------------------------
