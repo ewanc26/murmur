@@ -9,6 +9,8 @@
 #   - Hand-rolled XRPC URLs ("/xrpc/").
 #   - mbedTLS outside the two files that carry Cobalt's DRBG and its at-rest
 #     session encryption, and the entropy provisioning that seeds them.
+#   - Query parsing for signed media links (query_param): wolfram/media_url.h
+#     does it, and Murmur's copy was removed when it moved.
 #
 # Usage: tools/check-shared-logic.sh [source dir]   (default: src)
 set -u
@@ -36,6 +38,9 @@ hits=$(grep -rnE 'mbedtls_[a-z0-9_]+\(' "$root" 2>/dev/null |
 
 hits=$(grep -rnE 'murmur_colibri_(send_via_pds|host_mismatch|parse_host_mode|canonical_space)|MURMUR_HOST_(NATIVE|POLYFILL|MIGRATING|UNKNOWN)' "$root" 2>/dev/null)
 [ -n "$hits" ] && report "Colibri write routing and space references are wolfram/colibri_host.h's" "$hits"
+
+hits=$(grep -rnE 'query_param\(' "$root" 2>/dev/null)
+[ -n "$hits" ] && report "signed-link query parsing is wolfram/media_url.h's" "$hits"
 
 [ "$fail" = 0 ] && echo "check-shared-logic ... ok"
 exit "$fail"
