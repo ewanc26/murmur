@@ -49,14 +49,14 @@ OPENSSL="$(brew --prefix openssl@3.5)/bin/openssl"
 
 ## Create the key, once
 
-Keep the key on encrypted storage outside any repository, and not in a folder that syncs.
+Keep the key on encrypted storage outside any repository, and not in a folder that syncs. `genpkey` asks for a passphrase, and the last command prints the public key's fingerprint.
 
 ```sh
 umask 077
 KEY=/Volumes/<encrypted-drive>/murmur-release-key.pem
-"$OPENSSL" genpkey -algorithm ML-DSA-87 -aes-256-cbc -out "$KEY"   # asks for a passphrase
+"$OPENSSL" genpkey -algorithm ML-DSA-87 -aes-256-cbc -out "$KEY"
 "$OPENSSL" pkey -in "$KEY" -pubout -out release-key.pub.pem
-"$OPENSSL" pkey -pubin -in release-key.pub.pem -outform DER | "$OPENSSL" dgst -sha384   # fingerprint
+"$OPENSSL" pkey -pubin -in release-key.pub.pem -outform DER | "$OPENSSL" dgst -sha384
 ```
 
 - [ ] Make two offline copies of the encrypted key, and keep the passphrase apart from them.
