@@ -131,7 +131,8 @@ Reads go to Colibri's AppView (`did:web:api.colibri.social#colibri_appview`),
 proxied through your PDS. Sends follow Colibri's own client: Murmur asks the
 AppView whether your account's Spaces are hosted natively or polyfilled, writes
 to your PDS or to the AppView accordingly, and retries once on the other one if
-the first says it is the wrong host. Each message's record key is made on the
+the first says it is the wrong host (an answer that says Spaces are not served
+counts as the wrong host). Each message's record key is made on the
 console, so the retry writes the same message rather than a second one.
 
 ## Building

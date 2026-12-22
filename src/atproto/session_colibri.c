@@ -359,8 +359,7 @@ murmur_session_run_send(const murmur_job_input *in, murmur_job_result *r,
       /* A stock PDS answers a Spaces write it does not serve as an
        * InvalidRequest whose message names com.atproto.space.*; that is the
        * same wrong-host case as the named errors (Colibri's isSpaceMethodUnserved). */
-      if (wf_colibri_host_mismatch(name, resp.status) ||
-          wf_colibri_space_unserved(name, message)) {
+      if (murmur_colibri_send_retry(name, message, resp.status)) {
          MURMUR_LOGW("colibri: send went to the wrong host (%s), retrying",
                      name[0] ? name : "unserved Spaces methods");
          wf_response_free(&resp);
