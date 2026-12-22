@@ -75,6 +75,9 @@ place it at:
 sd:/wiiu/apps/murmur.wuhb
 ```
 
+Releases are not signed yet. The `.sha256` file beside a download catches a
+damaged file, not a replaced one. See [docs/releasing.md](docs/releasing.md).
+
 Or build it yourself with `make bundle`, which creates:
 
 ```

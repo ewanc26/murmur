@@ -312,6 +312,7 @@ the bottom instead.
 - Use project scripts for validation; never claim checks you did not run.
 - Keep changes scoped and update tests or documentation when behavior changes.
 - Treat generated files, credentials, deployment configuration, and release metadata as sensitive.
+- **The release signing key is Ewan's alone** (#23). Never generate, store, read, request or use it, or any test key standing in for it, and never put it in CI or a repository secret. Ewan signs and releases himself, following `docs/releasing.md`. Change that page when `tools/release.sh` or `tools/publish.sh` changes.
 
 <!-- flow:begin -->
 ## Unified flow (canonical: ewanc26/wolfram, docs/flow.md)
