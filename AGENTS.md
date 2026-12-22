@@ -292,7 +292,7 @@ the bottom instead.
 
 ### Shared logic lives in Wolfram
 
-`tools/check-shared-logic.sh` (CI job `shared-logic`, with a self-test that breaks each rule) fails if `src/` grows libcurl calls, the OAuth pairing method names, an XRPC URL, or mbedTLS outside `util/rng.*`, `cache/session_store.c`, `atproto/atproto.c` and `util/entropy.h`. Those four are Cobalt's DRBG, at-rest session encryption and entropy provisioning, carried over unchanged. When Wolfram takes one over, delete the local copy and tighten the check in the same PR.
+`tools/check-shared-logic.sh` (CI job `shared-logic`, with a self-test that breaks each rule) fails if `src/` grows libcurl calls, the OAuth pairing method names, an XRPC URL, Colibri write routing or space-reference helpers that are Wolfram's, a `query_param` parser for signed media links, or mbedTLS outside `util/rng.*`, `cache/session_store.c`, `atproto/atproto.c` and `util/entropy.h`. Those four are Cobalt's DRBG, at-rest session encryption and entropy provisioning, carried over unchanged. When Wolfram takes one over, delete the local copy and tighten the check in the same PR.
 
 ### The user guide
 
