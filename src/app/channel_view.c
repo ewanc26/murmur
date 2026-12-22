@@ -120,6 +120,8 @@ murmur_channel_view_open(murmur_channel_view *view, const murmur_channel *channe
    view->typing = false;
    view->view_index = -1;
    view->hit_count = 0;
+   view->seen[0] = '\0';
+   murmur_readmark_reset(&view->read);
 }
 
 void
@@ -686,6 +688,12 @@ draw_messages(murmur_channel_view *view, const murmur_message_list *list, const 
 
    if (!remote) {
       view->view_index = -1;
+   }
+   /* The bottom card is the newest on screen. Only the TV's counts: Off-TV
+    * Play never gets here for the TV. */
+   if (surface == MURMUR_SURFACE_TV && n > 0) {
+      snprintf(view->seen, sizeof view->seen, "%s",
+               murmur_colibri_message_placement(&list->items[slots[0].index]));
    }
    for (int k = 0; k < n; k++) {
       const struct slot *s = &slots[k];

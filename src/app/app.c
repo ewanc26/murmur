@@ -473,6 +473,22 @@ app_update_inner(murmur_app *app, const murmur_input *in)
    murmur_session_unlock();
 }
 
+/* Write a read cursor once a message has been looked at on the TV for a while.
+ * `seen` is from the last draw and is used once; anything drawn over the channel
+ * means it is not being looked at. */
+static void
+mark_read(murmur_app *app, uint32_t now_ms)
+{
+   murmur_channel_view *view = &app->channel;
+   const bool looking = app->screen == MURMUR_SCREEN_CHANNEL && !app->popup.open &&
+                        !app->imageview.open;
+   if (murmur_readmark_see(&view->read, view->channel, looking ? view->seen : "", now_ms) &&
+       murmur_session_queue_read(view->channel, view->read.cursor)) {
+      murmur_readmark_sent(&view->read);
+   }
+   view->seen[0] = '\0';
+}
+
 /* UI sounds are derived from what the frame did, as in Cobalt: a screen change
  * is a select or a back, and a step through a list is a tick. */
 void
@@ -481,13 +497,13 @@ murmur_app_update(murmur_app *app, const murmur_input *in, uint32_t now_ms)
    if (!app || !in) {
       return;
    }
-   (void) now_ms;
    const murmur_screen before = app->screen;
    const bool had_notice = app->notice[0] != '\0';
    const bool back_tap = s_back_hit_valid && screen_has_back_pill(before) &&
                          murmur_input_tapped(in, &s_back_hit);
 
    app_update_inner(app, in);
+   mark_read(app, now_ms);
 
    /* Ease focus toward the selection so tiles settle rather than snap. */
    for (int i = 0; i < MURMUR_HOME_MENU_COUNT; i++) {

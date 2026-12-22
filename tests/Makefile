@@ -103,6 +103,7 @@ UNIT_SOURCES := \
 	$(SRC)/atproto/session.c \
 	$(SRC)/atproto/session_auth.c \
 	$(SRC)/atproto/session_colibri.c \
+	$(SRC)/app/readmark.c \
 	$(SRC)/app/signin.c \
 	$(SRC)/app/entropyview.c \
 	$(SRC)/ui/keyboard.c \

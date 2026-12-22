@@ -48,7 +48,7 @@ Colibri's web client has roughly 170 screen files. Grouped by how much they matt
 - Older messages. Murmur loads only the first page.
 - Threads and replies (`channel.thread`). Murmur shows a flat list.
 - Reactions: read, then add and remove (`channel.listReactions`, `bridge.addReaction`, `bridge.removeReaction`).
-- Unread state and read cursors (`channel.listUnreadStatus`, `channel.putReadCursors`).
+- Unread state and read cursors (`channel.listUnreadStatus`, `channel.putReadCursors`). Done, except the `channel.read` record in the personal space (#14).
 - Profiles (`actor.getProfile`) and Space member lists (`com.atproto.memberspace.*`).
 - Discover and join Spaces.
 
