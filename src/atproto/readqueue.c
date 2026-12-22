@@ -83,11 +83,21 @@ murmur_readqueue_take(murmur_readqueue *q, uint32_t now_ms, murmur_read_item *ou
 void
 murmur_readqueue_failed(murmur_readqueue *q, const murmur_read_item *item, uint32_t now_ms)
 {
-   if (!q || !item || item->attempts + 1 >= MURMUR_READQUEUE_ATTEMPTS ||
-       find(q, item->channel)) {
+   if (!q || !item) {
       return;
    }
-   murmur_read_item *slot = free_slot(q);
+   /* Whichever is newer stays: a waiting cursor can be older than the one
+    * that failed, after scrolling back. */
+   murmur_read_item *slot = find(q, item->channel);
+   if (slot && strcmp(slot->cursor, item->cursor) >= 0) {
+      return;
+   }
+   if (item->attempts + 1 >= MURMUR_READQUEUE_ATTEMPTS) {
+      return;
+   }
+   if (!slot) {
+      slot = free_slot(q);
+   }
    if (!slot) {
       return;
    }

@@ -38,7 +38,8 @@ bool murmur_readqueue_put(murmur_readqueue *q, const char *channel, const char *
 bool murmur_readqueue_take(murmur_readqueue *q, uint32_t now_ms, murmur_read_item *out);
 
 /* Put back an item whose write failed, to be tried later. It is dropped after
- * MURMUR_READQUEUE_ATTEMPTS, or when a newer one has been queued meanwhile. */
+ * MURMUR_READQUEUE_ATTEMPTS, or when a newer one has been queued meanwhile.
+ * It replaces an older one queued meanwhile. */
 void murmur_readqueue_failed(murmur_readqueue *q, const murmur_read_item *item, uint32_t now_ms);
 
 /* How long until something is due: 0 for now. False when nothing is waiting. */
