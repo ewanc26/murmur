@@ -1328,6 +1328,15 @@ test_readqueue(void)
    CHECK_STR(item.cursor, "3kd");
    CHECK(!murmur_readqueue_take(&q, 60000, &item));
 
+   /* An older one queued during the write does not win over it. */
+   CHECK(murmur_readqueue_put(&q, "a", "3kf"));
+   CHECK(murmur_readqueue_take(&q, 0, &item));
+   CHECK(murmur_readqueue_put(&q, "a", "3ke"));
+   murmur_readqueue_failed(&q, &item, 0);
+   CHECK(murmur_readqueue_take(&q, MURMUR_READQUEUE_RETRY_MS, &item));
+   CHECK_STR(item.cursor, "3kf");
+   CHECK(!murmur_readqueue_take(&q, 60000, &item));
+
    /* Full: another channel is refused. */
    char name[8];
    for (int i = 0; i < MURMUR_READQUEUE_SLOTS; i++) {
