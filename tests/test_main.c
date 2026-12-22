@@ -40,9 +40,6 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
 
 void murmur_test_set_root(const char *path);
 void murmur_test_log_verbose(int on);
@@ -89,29 +86,6 @@ feed_scribble(murmur_gather *g, int n, int step_x, int step_y, uint32_t tick0)
       int y = (i * step_y) % MURMUR_GATHER_PANEL_H;
       murmur_gather_add(g, x, y, tick0 + (uint32_t) i * 7919u);
    }
-}
-
-static int
-hold_listener(int *port_out)
-{
-   struct sockaddr_in addr;
-   socklen_t len = sizeof(addr);
-   int fd = socket(AF_INET, SOCK_STREAM, 0);
-
-   if (fd < 0) {
-      return -1;
-   }
-   memset(&addr, 0, sizeof(addr));
-   addr.sin_family = AF_INET;
-   addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-   addr.sin_port = 0;
-   if (bind(fd, (struct sockaddr *) &addr, sizeof(addr)) != 0 || listen(fd, 4) != 0 ||
-       getsockname(fd, (struct sockaddr *) &addr, &len) != 0) {
-      close(fd);
-      return -1;
-   }
-   *port_out = ntohs(addr.sin_port);
-   return fd;
 }
 
 static void
@@ -893,21 +867,15 @@ test_session_request_handshake(void)
    CHECK(!murmur_session_begin_login("bsky.social", "someone.test", ""));
 
    /* A second request while one is in flight must be refused rather than
-    * queued behind it or, worse, racing it onto the same wf_session. The first
-    * login goes to a listener that never answers, so it is still in flight when
-    * the second is made. */
-   int port = 0;
-   int listener = hold_listener(&port);
-   CHECK(listener >= 0);
-   char held[64];
-   snprintf(held, sizeof held, "http://127.0.0.1:%d", port);
-   CHECK(murmur_session_begin_login(held, "someone.test", "app-pass"));
+    * queued behind it or, worse, racing it onto the same wf_session. The test
+    * holds the session lock across both calls: the worker needs it to take or
+    * finish a job, so the first cannot complete in between. Without Wolfram a
+    * job returns at once, so nothing on the network can hold it. */
+   murmur_session_lock();
+   CHECK(murmur_session_begin_login("bsky.social", "someone.test", "app-pass"));
    CHECK(murmur_session_busy());
-   CHECK(!murmur_session_begin_login(held, "other.test", "pass"));
-   /* Closing the listener resets the held connection, so the job fails fast. */
-   if (listener >= 0) {
-      close(listener);
-   }
+   CHECK(!murmur_session_begin_login("bsky.social", "other.test", "pass"));
+   murmur_session_unlock();
 
    bool completed = false;
    for (int i = 0; i < 500 && !completed; i++) {
