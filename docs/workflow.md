@@ -23,4 +23,4 @@ Rebase merge only. Every commit lands on `main` as I wrote it, so each one build
 
 ## Releases
 
-Notes go under `## [Unreleased]` in `CHANGELOG.md` as part of the pull requests that make the changes. See [CONTRIBUTING.md](../CONTRIBUTING.md#releasing).
+Notes go under `## [Unreleased]` in `CHANGELOG.md` as part of the pull requests that make the changes. The steps, including signing, are in [releasing.md](releasing.md).
