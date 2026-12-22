@@ -9,7 +9,7 @@ the GitHub release notes, so keep the `## [x.y.z] - date` headings exact.
 
 ### Added
 
-- Channels with unread messages have a dot at their right edge, and a count in a chip when messages mention you, as Colibri reports them. Murmur only reads this state; it does not mark channels read yet. ([#14](https://github.com/ewanc26/murmur/issues/14))
+- Channels with unread messages have a dot at their right edge, and a count in a chip when messages mention you, as Colibri reports them. A channel is marked read up to the newest message you have actually seen on the TV, not when you open it. ([#14](https://github.com/ewanc26/murmur/issues/14))
 
 ### Fixed
 

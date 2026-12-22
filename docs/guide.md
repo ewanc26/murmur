@@ -66,7 +66,7 @@ If you belong to no Spaces yet, the screen says so and offers only +, to look ag
 
 The Space's channels, each with its topic, under the Space's categories in the order Colibri shows them. Channels in no category come first. A opens a text channel; + refreshes. Voice channels are listed, dimmed, and do not open: Murmur has no voice.
 
-A channel with unread messages has a white dot at its right edge. A number in a white chip means that many unread messages mention you. Murmur only reads this from Colibri: opening a channel in Murmur does not mark it read, so the dot clears when Colibri says it has been read elsewhere, such as on the web. Murmur shows what it last saved until the next refresh replaces it.
+A channel with unread messages has a white dot at its right edge. A number in a white chip means that many unread messages mention you. Opening a channel does not mark it read. A message counts as read once it has been the newest one on the TV for two seconds, with no menu or picture viewer over it; Murmur then tells Colibri you have read up to that message, and nothing newer. In Off-TV Play the TV shows no messages, so nothing is marked. The dot also clears when you read the channel elsewhere, such as on the web. Murmur shows what it last saved until the next refresh replaces it.
 
 ![Channels, on the TV, with unread markers](mockups/channels-tv.png)
 

@@ -13,6 +13,7 @@
 
 #include "app/entropyview.h"
 #include "app/signin.h"
+#include "app/readmark.h"
 #include "atproto/colibri.h"
 #include "atproto/session.h"
 #include "cache/colibri_cache.h"
@@ -1231,6 +1232,50 @@ test_colibri_read_cursors(void)
    CHECK(list.items[1].unread);
 }
 
+/* Frames 16 ms apart from `from` to `to`; true if a write fell due. */
+static bool
+look(murmur_readmark *mark, const char *channel, const char *cursor, uint32_t from, uint32_t to)
+{
+   bool due = false;
+   for (uint32_t t = from; t <= to; t += 16) {
+      due = murmur_readmark_see(mark, channel, cursor, t) || due;
+   }
+   return due;
+}
+
+static void
+test_readmark(void)
+{
+   begin("Read marks: only after viewing");
+   static murmur_readmark mark;
+   murmur_readmark_reset(&mark);
+
+   /* Opening a channel, or glancing at it, writes nothing. */
+   CHECK(!murmur_readmark_see(&mark, "a", "3kb", 1000));
+   CHECK(!look(&mark, "a", "3kb", 1016, 2900));
+   /* Held for the dwell it is due, until it is handed on. */
+   CHECK(look(&mark, "a", "3kb", 2916, 3100));
+   CHECK(murmur_readmark_see(&mark, "a", "3kb", 3110));
+   murmur_readmark_sent(&mark);
+   CHECK(!look(&mark, "a", "3kb", 3120, 9000));
+   /* Scrolling back never writes an older cursor. */
+   CHECK(!look(&mark, "a", "3ka", 9016, 14000));
+   /* A newer message waits its own turn. */
+   CHECK(!look(&mark, "a", "3kc", 14016, 15900));
+   CHECK(look(&mark, "a", "3kc", 15916, 16100));
+   murmur_readmark_sent(&mark);
+   /* Looking away, or a gap in the frames, starts the wait again. */
+   CHECK(!look(&mark, "a", "3kd", 17000, 18500));
+   CHECK(!murmur_readmark_see(&mark, "a", "", 18516));
+   CHECK(!look(&mark, "a", "3kd", 18532, 20400));
+   CHECK(!murmur_readmark_see(&mark, "a", "3kd", 60000));
+   CHECK(!look(&mark, "a", "3kd", 60016, 61900));
+   CHECK(look(&mark, "a", "3kd", 61916, 62100));
+   /* Another channel starts afresh. */
+   CHECK(!murmur_readmark_see(&mark, "b", "3ka", 62116));
+   CHECK(look(&mark, "b", "3ka", 62132, 64200));
+}
+
 static void
 test_colibri_messages(void)
 {
@@ -1709,6 +1754,7 @@ main(int argc, char **argv)
    test_colibri_unread();
    test_colibri_messages();
    test_colibri_read_cursors();
+   test_readmark();
    test_colibri_media();
    test_colibri_send_retry();
    test_media_drawing_helpers();

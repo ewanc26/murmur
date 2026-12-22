@@ -15,6 +15,7 @@
  * the left, because a channel is many people rather than two.
  */
 
+#include "app/readmark.h"
 #include "atproto/colibri.h"
 #include "input/input.h"
 #include "ui/keyboard.h"
@@ -52,6 +53,10 @@ typedef struct {
    /* The lowest message drawn with pictures, which X opens; -1 for none.
     * Set by the last draw, so it is what is on screen. */
    int view_index;
+   /* The placement of the newest message the last TV draw showed, taken by the
+    * app each frame, and how long it has been there. */
+   char seen[MURMUR_RKEY_MAX];
+   murmur_readmark read;
    /* Picture tiles drawn on the GamePad, for a tap to open, and which
     * message each belongs to. */
    SDL_Rect hits[MURMUR_CHANNEL_HITS_MAX];
