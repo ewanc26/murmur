@@ -411,6 +411,7 @@ murmur_colibri_cache_save_messages(const char *account, const murmur_message_lis
       }
       cJSON_AddStringToObject(o, "uri", m->uri);
       cJSON_AddStringToObject(o, "rkey", m->rkey);
+      cJSON_AddStringToObject(o, "placement", m->placement);
       cJSON_AddStringToObject(o, "did", m->author_did);
       cJSON_AddStringToObject(o, "handle", m->author_handle);
       cJSON_AddStringToObject(o, "name", m->author_name);
@@ -455,6 +456,7 @@ murmur_colibri_cache_load_messages(const char *account, const char *channel, int
       memset(m, 0, sizeof *m);
       copy_str(m->uri, sizeof m->uri, str_of(o, "uri"));
       copy_str(m->rkey, sizeof m->rkey, str_of(o, "rkey"));
+      copy_str(m->placement, sizeof m->placement, str_of(o, "placement"));
       copy_str(m->author_did, sizeof m->author_did, str_of(o, "did"));
       copy_str(m->author_handle, sizeof m->author_handle, str_of(o, "handle"));
       copy_str(m->author_name, sizeof m->author_name, str_of(o, "name"));

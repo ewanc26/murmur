@@ -486,6 +486,7 @@ flatten_message(const cJSON *item, int64_t now, murmur_message *m)
    memset(m, 0, sizeof(*m));
    copy_str(m->uri, sizeof(m->uri), uri);
    copy_str(m->rkey, sizeof(m->rkey), str_field(item, "rkey"));
+   copy_str(m->placement, sizeof(m->placement), str_field(item, "placement"));
    copy_str(m->author_did, sizeof(m->author_did), did);
    copy_str(m->author_handle, sizeof(m->author_handle), str_field(author, "handle"));
    const char *display = str_field(author, "displayName");
@@ -719,6 +720,14 @@ murmur_colibri_day_label(int64_t when, int64_t now, char *out, size_t cap)
 
 /* --- Unread --- */
 
+static void
+set_marker(murmur_channel *channel, const wf_colibri_unread_status *s)
+{
+   channel->unread = s->has_unread;
+   channel->mentions = s->unread_mentions > 0
+      ? (s->unread_mentions > 99 ? 99 : (int) s->unread_mentions) : 0;
+}
+
 bool
 murmur_colibri_apply_unread(const char *json, size_t len, murmur_channel_list *list)
 {
@@ -740,11 +749,98 @@ murmur_colibri_apply_unread(const char *json, size_t len, murmur_channel_list *l
       if (at < 0) {
          continue;
       }
-      list->items[at].unread = s->has_unread;
-      list->items[at].mentions = s->unread_mentions > 0
-         ? (s->unread_mentions > 99 ? 99 : (int) s->unread_mentions) : 0;
+      set_marker(&list->items[at], s);
    }
 
    wf_colibri_unread_list_free(&statuses);
    return true;
+}
+
+/* --- read cursors --- */
+
+/* A TID: thirteen characters of the sortable base32 alphabet. */
+static bool
+is_tid(const char *s)
+{
+   return s && strlen(s) == 13 && strspn(s, "234567abcdefghijklmnopqrstuvwxyz") == 13;
+}
+
+const char *
+murmur_colibri_message_placement(const murmur_message *msg)
+{
+   if (!msg) {
+      return "";
+   }
+   if (is_tid(msg->placement)) {
+      return msg->placement;
+   }
+   return is_tid(msg->rkey) ? msg->rkey : "";
+}
+
+char *
+murmur_colibri_read_body(const char *channel, const char *cursor)
+{
+   char canon[MURMUR_SPACE_REF_MAX];
+   if (!channel || !is_tid(cursor) ||
+       !wf_colibri_canonical_space(channel, canon, sizeof canon)) {
+      return NULL;
+   }
+   /* at:space/<authority>/<type>/<skey> */
+   static const char PREFIX[] = "at:space/";
+   if (strncmp(canon, PREFIX, sizeof PREFIX - 1) != 0) {
+      return NULL;
+   }
+   char *community = canon + sizeof PREFIX - 1;
+   char *end = strchr(community, '/');
+   char *skey = strrchr(community, '/');
+   if (!end || end == community || skey == end || !skey[1]) {
+      return NULL;
+   }
+   *end = '\0';
+   skey++;
+
+   cJSON *root = cJSON_CreateObject();
+   cJSON *cursors = root ? cJSON_AddArrayToObject(root, "cursors") : NULL;
+   cJSON *one = cursors ? cJSON_CreateObject() : NULL;
+   if (!one || !cJSON_AddItemToArray(cursors, one)) {
+      cJSON_Delete(one);
+      cJSON_Delete(root);
+      return NULL;
+   }
+   char *body = NULL;
+   if (cJSON_AddStringToObject(root, "community", community) &&
+       cJSON_AddStringToObject(one, "channel", skey) &&
+       cJSON_AddStringToObject(one, "cursor", cursor)) {
+      body = cJSON_PrintUnformatted(root);
+   }
+   cJSON_Delete(root);
+   return body;
+}
+
+bool
+murmur_colibri_apply_read(const char *json, size_t len, const char *channel,
+                          murmur_channel_list *list)
+{
+   if (!json || !channel || !list) {
+      return false;
+   }
+   const int at = find_channel(list, channel);
+   if (at < 0) {
+      return false;
+   }
+   wf_colibri_unread_list statuses;
+   if (wf_colibri_parse_unread_statuses(json, len, &statuses) != WF_OK) {
+      return false;
+   }
+   bool found = false;
+   for (size_t i = 0; i < statuses.count && !found; i++) {
+      const wf_colibri_unread_status *s = &statuses.items[i];
+      if (find_channel(list, s->channel) != at) {
+         continue;
+      }
+      set_marker(&list->items[at], s);
+      found = true;
+   }
+   wf_colibri_unread_list_free(&statuses);
+   return found;
 }

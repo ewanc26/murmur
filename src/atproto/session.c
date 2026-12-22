@@ -382,11 +382,32 @@ worker_main(void *unused)
 
    SDL_LockMutex(g_session.lock);
    for (;;) {
-      while (!g_session.stop && g_session.pending == MURMUR_JOB_NONE) {
+      while (!g_session.stop && g_session.pending == MURMUR_JOB_NONE &&
+             !g_session.read_pending) {
          SDL_CondWait(g_session.wake, g_session.lock);
       }
       if (g_session.stop) {
          break;
+      }
+
+      if (g_session.pending == MURMUR_JOB_NONE) {
+         char channel[MURMUR_SPACE_REF_MAX], cursor[MURMUR_RKEY_MAX];
+         snprintf(channel, sizeof channel, "%s", g_session.read_channel);
+         snprintf(cursor, sizeof cursor, "%s", g_session.read_cursor);
+         /* Only for the account that saw it, and only while signed in. */
+         const bool mine = g_session.state == MURMUR_AUTH_SIGNED_IN &&
+                           strcmp(g_session.read_account, g_session.did) == 0;
+         g_session.read_pending = false;
+         SDL_UnlockMutex(g_session.lock);
+#ifdef MURMUR_HAS_WOLFRAM
+         if (mine) {
+            murmur_session_run_read(channel, cursor);
+         }
+#else
+         (void) mine;
+#endif
+         SDL_LockMutex(g_session.lock);
+         continue;
       }
 
       const murmur_job_kind kind = g_session.pending;
