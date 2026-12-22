@@ -591,6 +591,7 @@ draw_messages(murmur_channel_view *view, const murmur_message_list *list, const 
       int media_h; /* 0 when the media is summarised or absent */
       bool header;
       bool divider; /* a day divider sits directly above this card */
+      bool cut;     /* lines dropped for want of room on this surface */
    } slots[MURMUR_MESSAGES_MAX];
    int n = 0;
    int y = bottom;
@@ -642,6 +643,7 @@ draw_messages(murmur_channel_view *view, const murmur_message_list *list, const 
       slots[n].wrap_w = (header || last) ? inner_w : wrap_w;
       slots[n].header = header || last;
       slots[n].divider = false;
+      slots[n].cut = last;
       n++;
       if (last) {
          break;
@@ -678,6 +680,7 @@ draw_messages(murmur_channel_view *view, const murmur_message_list *list, const 
          const int over = top - s->y;
          const int drop = (over + body_h - 1) / body_h;
          s->lines -= drop;
+         s->cut = true;
          s->h -= drop * body_h;
          s->y += drop * body_h;
          if (s->lines < 1) {
@@ -691,7 +694,7 @@ draw_messages(murmur_channel_view *view, const murmur_message_list *list, const 
    }
    /* The bottom card is the newest on screen. Only the TV's counts: Off-TV
     * Play never gets here for the TV. */
-   if (surface == MURMUR_SURFACE_TV && n > 0) {
+   if (surface == MURMUR_SURFACE_TV && n > 0 && !slots[0].cut) {
       snprintf(view->seen, sizeof view->seen, "%s",
                murmur_colibri_message_placement(&list->items[slots[0].index]));
    }
