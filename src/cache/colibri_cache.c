@@ -456,7 +456,10 @@ murmur_colibri_cache_load_messages(const char *account, const char *channel, int
       memset(m, 0, sizeof *m);
       copy_str(m->uri, sizeof m->uri, str_of(o, "uri"));
       copy_str(m->rkey, sizeof m->rkey, str_of(o, "rkey"));
-      copy_str(m->placement, sizeof m->placement, str_of(o, "placement"));
+      /* A file from before placements were kept cannot say where its messages
+       * sit, so "-" stops a read cursor being made from them. */
+      copy_str(m->placement, sizeof m->placement,
+               cJSON_HasObjectItem(o, "placement") ? str_of(o, "placement") : "-");
       copy_str(m->author_did, sizeof m->author_did, str_of(o, "did"));
       copy_str(m->author_handle, sizeof m->author_handle, str_of(o, "handle"));
       copy_str(m->author_name, sizeof m->author_name, str_of(o, "name"));

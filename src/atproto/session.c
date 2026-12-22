@@ -382,31 +382,41 @@ worker_main(void *unused)
 
    SDL_LockMutex(g_session.lock);
    for (;;) {
-      while (!g_session.stop && g_session.pending == MURMUR_JOB_NONE &&
-             !g_session.read_pending) {
-         SDL_CondWait(g_session.wake, g_session.lock);
+      while (!g_session.stop && g_session.pending == MURMUR_JOB_NONE) {
+         uint32_t wait_ms = 0;
+         if (!murmur_readqueue_wait(&g_session.reads, SDL_GetTicks(), &wait_ms)) {
+            SDL_CondWait(g_session.wake, g_session.lock);
+         } else if (wait_ms > 0) {
+            SDL_CondWaitTimeout(g_session.wake, g_session.lock, wait_ms);
+         } else {
+            break; /* a read cursor is due */
+         }
       }
       if (g_session.stop) {
          break;
       }
 
       if (g_session.pending == MURMUR_JOB_NONE) {
-         char channel[MURMUR_SPACE_REF_MAX], cursor[MURMUR_RKEY_MAX];
-         snprintf(channel, sizeof channel, "%s", g_session.read_channel);
-         snprintf(cursor, sizeof cursor, "%s", g_session.read_cursor);
-         /* Only for the account that saw it, and only while signed in. */
-         const bool mine = g_session.state == MURMUR_AUTH_SIGNED_IN &&
-                           strcmp(g_session.read_account, g_session.did) == 0;
-         g_session.read_pending = false;
-         SDL_UnlockMutex(g_session.lock);
-#ifdef MURMUR_HAS_WOLFRAM
-         if (mine) {
-            murmur_session_run_read(channel, cursor);
+         murmur_read_item read;
+         if (!murmur_readqueue_take(&g_session.reads, SDL_GetTicks(), &read)) {
+            continue;
          }
-#else
-         (void) mine;
-#endif
+         /* Only for the account that saw it, and only while signed in. */
+         if (g_session.state != MURMUR_AUTH_SIGNED_IN ||
+             strcmp(g_session.read_account, g_session.did) != 0) {
+            murmur_readqueue_reset(&g_session.reads);
+            continue;
+         }
+#ifdef MURMUR_HAS_WOLFRAM
+         g_session.read_in_flight = true;
+         SDL_UnlockMutex(g_session.lock);
+         const bool written = murmur_session_run_read(read.channel, read.cursor);
          SDL_LockMutex(g_session.lock);
+         g_session.read_in_flight = false;
+         if (!written) {
+            murmur_readqueue_failed(&g_session.reads, &read, SDL_GetTicks());
+         }
+#endif
          continue;
       }
 
@@ -546,7 +556,7 @@ murmur_session_shutdown(void)
       SDL_LockMutex(g_session.lock);
       g_session.stop = true;
       SDL_CondSignal(g_session.wake);
-      const bool in_flight = g_session.busy;
+      const bool in_flight = g_session.busy || g_session.read_in_flight;
       SDL_UnlockMutex(g_session.lock);
 
       if (in_flight) {

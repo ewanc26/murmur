@@ -397,15 +397,12 @@ murmur_session_run_send(const murmur_job_input *in, murmur_job_result *r,
 /* putReadCursors only. Colibri's own client also keeps a
  * social.colibri.beta.channel.read record in the account's personal space;
  * Murmur does not write that (#14). */
-void
+bool
 murmur_session_run_read(const char *channel, const char *cursor)
 {
-   if (!g_session.wf) {
-      return;
-   }
-   char *body = murmur_colibri_read_body(channel, cursor);
+   char *body = g_session.wf ? murmur_colibri_read_body(channel, cursor) : NULL;
    if (!body) {
-      return;
+      return true; /* nothing a retry would change */
    }
    wf_response resp;
    const wf_status st =
@@ -415,7 +412,7 @@ murmur_session_run_read(const char *channel, const char *cursor)
    if (st != WF_OK) {
       MURMUR_LOGW("colibri: read cursor not written (status %d)", (int) st);
       wf_response_free(&resp);
-      return;
+      return false;
    }
 
    murmur_channel_list *copy = malloc(sizeof(*copy));
@@ -431,8 +428,11 @@ murmur_session_run_read(const char *channel, const char *cursor)
    wf_response_free(&resp);
    if (changed) {
       murmur_colibri_cache_save_channels(account, copy);
+   } else {
+      MURMUR_LOGW("colibri: read cursor written, marker left as it was");
    }
    free(copy);
+   return true;
 }
 
 #endif /* MURMUR_HAS_WOLFRAM */
@@ -570,16 +570,16 @@ murmur_session_queue_read(const char *channel, const char *cursor)
       return false;
    }
    SDL_LockMutex(g_session.lock);
-   /* One slot: a newer cursor for the same channel replaces the waiting one,
-    * another channel waits its turn. */
-   const bool ok = g_session.did[0] &&
-                   (!g_session.read_pending || strcmp(g_session.read_channel, canon) == 0);
-   if (ok) {
-      g_session.read_pending = true;
-      snprintf(g_session.read_account, sizeof g_session.read_account, "%s", g_session.did);
-      snprintf(g_session.read_channel, sizeof g_session.read_channel, "%s", canon);
-      snprintf(g_session.read_cursor, sizeof g_session.read_cursor, "%s", cursor);
-      SDL_CondSignal(g_session.wake);
+   bool ok = false;
+   if (g_session.did[0]) {
+      if (strcmp(g_session.read_account, g_session.did) != 0) {
+         murmur_readqueue_reset(&g_session.reads);
+         snprintf(g_session.read_account, sizeof g_session.read_account, "%s", g_session.did);
+      }
+      ok = murmur_readqueue_put(&g_session.reads, canon, cursor);
+      if (ok) {
+         SDL_CondSignal(g_session.wake);
+      }
    }
    SDL_UnlockMutex(g_session.lock);
    return ok;

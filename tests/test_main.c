@@ -15,6 +15,7 @@
 #include "app/signin.h"
 #include "app/readmark.h"
 #include "atproto/colibri.h"
+#include "atproto/readqueue.h"
 #include "atproto/session.h"
 #include "cache/colibri_cache.h"
 #include "cache/session_store.h"
@@ -1198,8 +1199,16 @@ test_colibri_read_cursors(void)
    CHECK_STR(murmur_colibri_message_placement(&msg), "3kaaaaaaaaaaa");
    snprintf(msg.placement, sizeof msg.placement, "3kbbbbbbbbbbb");
    CHECK_STR(murmur_colibri_message_placement(&msg), "3kbbbbbbbbbbb");
-   snprintf(msg.placement, sizeof msg.placement, "not-a-tid");
-   CHECK_STR(murmur_colibri_message_placement(&msg), "3kaaaaaaaaaaa");
+   snprintf(msg.placement, sizeof msg.placement, "-");
+   CHECK_STR(murmur_colibri_message_placement(&msg), "");
+
+   static murmur_message_list parsed;
+   const char *served =
+      "{\"messages\":[{\"uri\":\"u\",\"rkey\":\"3kaaaaaaaaaaa\",\"placement\":\"3kbbbbbbbbbbb\","
+      "\"createdAt\":\"2026-12-03T10:00:00.000Z\",\"author\":{\"did\":\"did:plc:x\"}}]}";
+   CHECK(murmur_colibri_parse_messages(served, strlen(served), CH_CANON "a", 0, &parsed));
+   CHECK(parsed.count == 1);
+   CHECK_STR(parsed.items[0].placement, "3kbbbbbbbbbbb");
 
    char *body = murmur_colibri_read_body(CH_LEGACY "general", "3kbbbbbbbbbbb");
    CHECK(body != NULL);
@@ -1274,6 +1283,59 @@ test_readmark(void)
    /* Another channel starts afresh. */
    CHECK(!murmur_readmark_see(&mark, "b", "3ka", 62116));
    CHECK(look(&mark, "b", "3ka", 62132, 64200));
+}
+
+static void
+test_readqueue(void)
+{
+   begin("Read cursors: waiting and retrying");
+   static murmur_readqueue q;
+   static murmur_read_item item;
+   uint32_t ms = 1;
+   murmur_readqueue_reset(&q);
+   CHECK(!murmur_readqueue_wait(&q, 0, &ms));
+
+   /* Newest per channel; an older one does not replace it. */
+   CHECK(murmur_readqueue_put(&q, "a", "3kc"));
+   CHECK(murmur_readqueue_put(&q, "a", "3kb"));
+   CHECK(murmur_readqueue_put(&q, "b", "3ka"));
+   CHECK(murmur_readqueue_wait(&q, 100, &ms) && ms == 0);
+   CHECK(murmur_readqueue_take(&q, 100, &item));
+   CHECK_STR(item.channel, "a");
+   CHECK_STR(item.cursor, "3kc");
+
+   /* A failure waits, longer each time, then is given up. */
+   murmur_readqueue_failed(&q, &item, 100);
+   CHECK(murmur_readqueue_take(&q, 100, &item));
+   CHECK_STR(item.channel, "b");
+   CHECK(!murmur_readqueue_take(&q, 100, &item));
+   CHECK(murmur_readqueue_wait(&q, 100, &ms) && ms == MURMUR_READQUEUE_RETRY_MS);
+   CHECK(murmur_readqueue_take(&q, 100 + MURMUR_READQUEUE_RETRY_MS, &item));
+   murmur_readqueue_failed(&q, &item, 0);
+   CHECK(murmur_readqueue_wait(&q, 0, &ms) && ms == 2 * MURMUR_READQUEUE_RETRY_MS);
+   CHECK(murmur_readqueue_take(&q, 60000, &item));
+   murmur_readqueue_failed(&q, &item, 60000);
+   CHECK(murmur_readqueue_take(&q, 120000, &item));
+   murmur_readqueue_failed(&q, &item, 120000);
+   CHECK(!murmur_readqueue_wait(&q, 120000, &ms));
+
+   /* A newer cursor queued during a write wins over the failed one. */
+   CHECK(murmur_readqueue_put(&q, "a", "3kc"));
+   CHECK(murmur_readqueue_take(&q, 0, &item));
+   CHECK(murmur_readqueue_put(&q, "a", "3kd"));
+   murmur_readqueue_failed(&q, &item, 0);
+   CHECK(murmur_readqueue_take(&q, 0, &item));
+   CHECK_STR(item.cursor, "3kd");
+   CHECK(!murmur_readqueue_take(&q, 60000, &item));
+
+   /* Full: another channel is refused. */
+   char name[8];
+   for (int i = 0; i < MURMUR_READQUEUE_SLOTS; i++) {
+      snprintf(name, sizeof name, "c%d", i);
+      CHECK(murmur_readqueue_put(&q, name, "3kb"));
+   }
+   CHECK(!murmur_readqueue_put(&q, "z", "3kb"));
+   CHECK(murmur_readqueue_put(&q, "c0", "3kc"));
 }
 
 static void
@@ -1662,6 +1724,25 @@ test_colibri_cache(void)
    CHECK_STR(msgs_in.items[0].author_handle, "y.test");
    CHECK(msgs_in.items[0].age[0] != '\0');
 
+   /* The placement survives the cache; a file without one gives no cursor. */
+   snprintf(msgs.items[0].placement, sizeof msgs.items[0].placement, "3kbbbbbbbbbbb");
+   CHECK(murmur_colibri_cache_save_messages("did:plc:me", &msgs));
+   CHECK(murmur_colibri_cache_load_messages("did:plc:me", CH_CANON, 1796295600, &msgs_in));
+   CHECK_STR(murmur_colibri_message_placement(&msgs_in.items[0]), "3kbbbbbbbbbbb");
+   char old_path[512];
+   snprintf(old_path, sizeof old_path, "%s/colibri-msg-%08x.json", murmur_data_root(),
+            (unsigned) murmur_colibri_cache_hash(CH_CANON));
+   FILE *old_file = fopen(old_path, "wb");
+   CHECK(old_file != NULL);
+   if (old_file) {
+      fprintf(old_file, "{\"v\":%d,\"account\":\"did:plc:me\",\"key\":\"%s\",\"messages\":"
+                        "[{\"uri\":\"u\",\"rkey\":\"3kaaaaaaaaaaa\"}]}",
+              MURMUR_COLIBRI_CACHE_VERSION, CH_CANON);
+      fclose(old_file);
+      CHECK(murmur_colibri_cache_load_messages("did:plc:me", CH_CANON, 0, &msgs_in));
+      CHECK_STR(murmur_colibri_message_placement(&msgs_in.items[0]), "");
+   }
+
    /* Media is cached without its signed links, which expire within the hour. */
    const char *media =
       "{\"messages\":[{\"uri\":\"u1\",\"createdAt\":\"2026-12-03T09:00:00.000Z\",\"text\":\"\","
@@ -1755,6 +1836,7 @@ main(int argc, char **argv)
    test_colibri_messages();
    test_colibri_read_cursors();
    test_readmark();
+   test_readqueue();
    test_colibri_media();
    test_colibri_send_retry();
    test_media_drawing_helpers();

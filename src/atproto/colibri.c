@@ -771,10 +771,8 @@ murmur_colibri_message_placement(const murmur_message *msg)
    if (!msg) {
       return "";
    }
-   if (is_tid(msg->placement)) {
-      return msg->placement;
-   }
-   return is_tid(msg->rkey) ? msg->rkey : "";
+   const char *at = msg->placement[0] ? msg->placement : msg->rkey;
+   return is_tid(at) ? at : "";
 }
 
 char *
