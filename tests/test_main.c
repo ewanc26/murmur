@@ -1234,7 +1234,8 @@ test_colibri_send_retry(void)
    CHECK(!murmur_colibri_send_retry("InvalidRequest", "No service configured for app.x", 400));
 
    CHECK(murmur_colibri_send_retry("RepoNotHosted", NULL, 400));
-   CHECK(murmur_colibri_send_retry("MethodNotImplemented", NULL, 501));
+   CHECK(murmur_colibri_send_retry("MethodNotImplemented", NULL, 400));
+   CHECK(murmur_colibri_send_retry("SpacesUnsupported", NULL, 400));
    CHECK(murmur_colibri_send_retry(NULL, NULL, 501));
    CHECK(!murmur_colibri_send_retry("", NULL, 500));
    CHECK(!murmur_colibri_send_retry(NULL, NULL, 0));
