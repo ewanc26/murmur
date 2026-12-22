@@ -48,6 +48,8 @@ extern "C" {
 /* Not in Wolfram as a call (its parser is wf_colibri_parse_unread_statuses).
  * From colibri-social/api, packages/lexicons/lexicons/social/colibri/beta/channel/listUnreadStatus.json. */
 #define MURMUR_NSID_LIST_UNREAD      "social.colibri.beta.channel.listUnreadStatus"
+/* From colibri-social/api, packages/lexicons/lexicons/social/colibri/beta/channel/putReadCursors.json. */
+#define MURMUR_NSID_PUT_READ_CURSORS "social.colibri.beta.channel.putReadCursors"
 #define MURMUR_NSID_LIST_MESSAGES    "social.colibri.beta.channel.listMessages"
 #define MURMUR_NSID_POLYFILL_STATUS  "social.colibri.beta.polyfill.getStatus"
 #define MURMUR_NSID_POLYFILL_WRITES  "social.colibri.beta.polyfill.applyWrites"
@@ -197,6 +199,9 @@ int64_t murmur_colibri_media_expiry(const char *url);
 typedef struct {
    char uri[MURMUR_URI_MAX];
    char rkey[MURMUR_RKEY_MAX];
+   /* Where it sits in the channel (messageView.placement), a TID. Empty when
+    * not served. Read cursors are placements. */
+   char placement[MURMUR_RKEY_MAX];
    char author_did[MURMUR_ACTOR_DID_MAX];
    char author_handle[MURMUR_ACTOR_HANDLE_MAX];
    char author_name[MURMUR_NAME_MAX];
@@ -309,6 +314,26 @@ bool murmur_colibri_apply_categories(const char *json, size_t len, murmur_channe
  * cannot be read.
  */
 bool murmur_colibri_apply_unread(const char *json, size_t len, murmur_channel_list *list);
+
+/* The read cursor a message stands for: its placement, else its record key, as
+ * Colibri's placementOf does. "" when neither is a TID. */
+const char *murmur_colibri_message_placement(const murmur_message *msg);
+
+/*
+ * The putReadCursors body for having read `channel` up to `cursor`:
+ * {community, cursors: [{channel: <space key>, cursor}]}. The community is the
+ * space ref's authority. Returns a heap string the caller frees, or NULL when
+ * the ref or the cursor is not usable.
+ */
+char *murmur_colibri_read_body(const char *channel, const char *cursor);
+
+/*
+ * Take `channel`'s marker from a putReadCursors response. Only that channel
+ * changes: the response need not list every channel. False, leaving `list` as
+ * it was, when the response cannot be read or does not mention the channel.
+ */
+bool murmur_colibri_apply_read(const char *json, size_t len, const char *channel,
+                               murmur_channel_list *list);
 
 /*
  * Grouping, as Colibri's client does it (packages/ui/src/utils/message-groups.ts):

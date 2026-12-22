@@ -1187,6 +1187,51 @@ test_colibri_unread(void)
 }
 
 static void
+test_colibri_read_cursors(void)
+{
+   begin("Colibri: read cursors");
+   static murmur_message msg;
+   memset(&msg, 0, sizeof msg);
+   CHECK_STR(murmur_colibri_message_placement(&msg), "");
+   snprintf(msg.rkey, sizeof msg.rkey, "3kaaaaaaaaaaa");
+   CHECK_STR(murmur_colibri_message_placement(&msg), "3kaaaaaaaaaaa");
+   snprintf(msg.placement, sizeof msg.placement, "3kbbbbbbbbbbb");
+   CHECK_STR(murmur_colibri_message_placement(&msg), "3kbbbbbbbbbbb");
+   snprintf(msg.placement, sizeof msg.placement, "not-a-tid");
+   CHECK_STR(murmur_colibri_message_placement(&msg), "3kaaaaaaaaaaa");
+
+   char *body = murmur_colibri_read_body(CH_LEGACY "general", "3kbbbbbbbbbbb");
+   CHECK(body != NULL);
+   cJSON *root = body ? cJSON_Parse(body) : NULL;
+   const cJSON *one = cJSON_GetArrayItem(cJSON_GetObjectItem(root, "cursors"), 0);
+   CHECK(cJSON_GetArraySize(cJSON_GetObjectItem(root, "cursors")) == 1);
+   if (one) {
+      CHECK_STR(cJSON_GetObjectItem(root, "community")->valuestring, "did:plc:owner");
+      CHECK_STR(cJSON_GetObjectItem(one, "channel")->valuestring, "abcgeneral");
+      CHECK_STR(cJSON_GetObjectItem(one, "cursor")->valuestring, "3kbbbbbbbbbbb");
+   }
+   cJSON_Delete(root);
+   cJSON_free(body);
+   CHECK(!murmur_colibri_read_body(CH_CANON "general", "r2"));
+   CHECK(!murmur_colibri_read_body("nonsense", "3kbbbbbbbbbbb"));
+
+   static murmur_channel_list list;
+   murmur_channel_list_reset(&list);
+   list.count = 2;
+   snprintf(list.items[0].space, sizeof list.items[0].space, CH_CANON "a");
+   snprintf(list.items[1].space, sizeof list.items[1].space, CH_CANON "b");
+   list.items[0].unread = list.items[1].unread = true;
+   list.items[0].mentions = 3;
+   const char *res = "{\"statuses\":[{\"channel\":\"" CH_LEGACY
+                     "a\",\"hasUnread\":false,\"unreadMentions\":0}]}";
+   CHECK(murmur_colibri_apply_read(res, strlen(res), CH_CANON "a", &list));
+   CHECK(!list.items[0].unread && list.items[0].mentions == 0);
+   CHECK(list.items[1].unread);
+   CHECK(!murmur_colibri_apply_read(res, strlen(res), CH_CANON "b", &list));
+   CHECK(list.items[1].unread);
+}
+
+static void
 test_colibri_messages(void)
 {
    begin("Colibri: listMessages");
@@ -1663,6 +1708,7 @@ main(int argc, char **argv)
    test_colibri_categories();
    test_colibri_unread();
    test_colibri_messages();
+   test_colibri_read_cursors();
    test_colibri_media();
    test_colibri_send_retry();
    test_media_drawing_helpers();

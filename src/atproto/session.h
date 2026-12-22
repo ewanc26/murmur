@@ -124,6 +124,10 @@ bool murmur_session_begin_messages(const char *channel);
 /* Send `text` to `channel`. On success the channel's messages are fetched
  * again in the same job, so the sent message appears as the AppView has it. */
 bool murmur_session_begin_send(const char *channel, const char *text);
+/* Tell Colibri `channel` has been read up to the placement `cursor`. Runs
+ * quietly on the worker: no busy state, no result, failures only logged. False
+ * when it could not be queued, so the caller may offer it again. */
+bool murmur_session_queue_read(const char *channel, const char *cursor);
 
 /*
  * The lists as last fetched or loaded. Never NULL. These are the worker's own

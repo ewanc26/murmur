@@ -91,6 +91,13 @@ typedef struct {
     murmur_channel_list channels;
     murmur_message_list messages;
 
+    /* A read cursor waiting to be written, guarded by `lock`. Not a job: it
+     * never makes the session busy, and a job waiting goes first. */
+    bool read_pending;
+    char read_account[MURMUR_DID_MAX];
+    char read_channel[MURMUR_SPACE_REF_MAX];
+    char read_cursor[MURMUR_RKEY_MAX];
+
     /* Worker-only: where the account's space repos live, from
      * polyfill.getStatus. Asked once per sign-in, again on a host mismatch. */
     wf_colibri_host_mode host_mode;
@@ -125,4 +132,5 @@ void murmur_session_run_spaces(const murmur_job_input *in, murmur_job_result *r,
 void murmur_session_run_channels(const murmur_job_input *in, murmur_job_result *r, murmur_auth_state *state);
 void murmur_session_run_messages(const murmur_job_input *in, murmur_job_result *r, murmur_auth_state *state);
 void murmur_session_run_send(const murmur_job_input *in, murmur_job_result *r, murmur_auth_state *state);
+void murmur_session_run_read(const char *channel, const char *cursor);
 #endif

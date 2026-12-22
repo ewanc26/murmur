@@ -197,8 +197,8 @@ murmur_session_run_channels(const murmur_job_input *in, murmur_job_result *r,
    wf_response_free(&resp);
 
    /* Unread state is a third read, also best effort: without it the list
-    * simply shows no markers, which is never shown as an error. Murmur only
-    * reads it; it does not write read cursors. */
+    * simply shows no markers, which is never shown as an error. Cursors are
+    * written separately, once messages have been seen on the TV. */
    const wf_xrpc_param unread_params[] = {
       { "community", in->target },
       { "limit", "64" },
@@ -392,6 +392,49 @@ murmur_session_run_send(const murmur_job_input *in, murmur_job_result *r,
    }
 }
 
+/* --- Read cursors --- */
+
+/* putReadCursors only. Colibri's own client also keeps a
+ * social.colibri.beta.channel.read record in the account's personal space;
+ * Murmur does not write that (#14). */
+void
+murmur_session_run_read(const char *channel, const char *cursor)
+{
+   if (!g_session.wf) {
+      return;
+   }
+   char *body = murmur_colibri_read_body(channel, cursor);
+   if (!body) {
+      return;
+   }
+   wf_response resp;
+   const wf_status st =
+      call(ROUTE_APPVIEW, MURMUR_NSID_PUT_READ_CURSORS, NULL, 0, body, &resp);
+   cJSON_free(body);
+   publish_after();
+   if (st != WF_OK) {
+      MURMUR_LOGW("colibri: read cursor not written (status %d)", (int) st);
+      wf_response_free(&resp);
+      return;
+   }
+
+   murmur_channel_list *copy = malloc(sizeof(*copy));
+   char account[MURMUR_DID_MAX];
+   bool changed = false;
+   SDL_LockMutex(g_session.lock);
+   if (copy && murmur_colibri_apply_read(resp.body, resp.body_len, channel, &g_session.channels)) {
+      *copy = g_session.channels;
+      changed = true;
+   }
+   snprintf(account, sizeof account, "%s", g_session.did);
+   SDL_UnlockMutex(g_session.lock);
+   wf_response_free(&resp);
+   if (changed) {
+      murmur_colibri_cache_save_channels(account, copy);
+   }
+   free(copy);
+}
+
 #endif /* MURMUR_HAS_WOLFRAM */
 
 /* --- the frame-loop side --- */
@@ -514,4 +557,30 @@ murmur_session_begin_send(const char *channel, const char *text)
       return false;
    }
    return begin_target(MURMUR_JOB_SEND, canon, text);
+}
+
+bool
+murmur_session_queue_read(const char *channel, const char *cursor)
+{
+   char canon[MURMUR_SPACE_REF_MAX];
+   /* Without a worker the write would stall the frame, so there is none. */
+   if (!g_session.initialised || !g_session.thread || !channel || !cursor || !cursor[0] ||
+       strlen(cursor) >= MURMUR_RKEY_MAX ||
+       !wf_colibri_canonical_space(channel, canon, sizeof canon) || !canon[0]) {
+      return false;
+   }
+   SDL_LockMutex(g_session.lock);
+   /* One slot: a newer cursor for the same channel replaces the waiting one,
+    * another channel waits its turn. */
+   const bool ok = g_session.did[0] &&
+                   (!g_session.read_pending || strcmp(g_session.read_channel, canon) == 0);
+   if (ok) {
+      g_session.read_pending = true;
+      snprintf(g_session.read_account, sizeof g_session.read_account, "%s", g_session.did);
+      snprintf(g_session.read_channel, sizeof g_session.read_channel, "%s", canon);
+      snprintf(g_session.read_cursor, sizeof g_session.read_cursor, "%s", cursor);
+      SDL_CondSignal(g_session.wake);
+   }
+   SDL_UnlockMutex(g_session.lock);
+   return ok;
 }
