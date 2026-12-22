@@ -1221,6 +1221,25 @@ test_colibri_messages(void)
    "https://api.colibri.test/xrpc/social.colibri.beta.blob.get?did=did%3Aplc%3Aa&cid=" cid \
    "&space=at%3Aspace%2Fx" variant "&viewer=did%3Aplc%3Ame&exp=1796300100&sig=abc"
 
+/* Which failed sends are retried on the other host. The PDS's stock answer to a
+ * space write is InvalidRequest with a "No service configured" message (#36). */
+static void
+test_colibri_send_retry(void)
+{
+   begin("Colibri: send retry");
+   const char *unserved = "No service configured for com.atproto.space.createRecord";
+   CHECK(murmur_colibri_send_retry("InvalidRequest", unserved, 400));
+   CHECK(!murmur_colibri_send_retry("InvalidRequest", "Record is too long.", 400));
+   CHECK(!murmur_colibri_send_retry("InvalidRequest", NULL, 400));
+   CHECK(!murmur_colibri_send_retry("InvalidRequest", "No service configured for app.x", 400));
+
+   CHECK(murmur_colibri_send_retry("RepoNotHosted", NULL, 400));
+   CHECK(murmur_colibri_send_retry("MethodNotImplemented", NULL, 501));
+   CHECK(murmur_colibri_send_retry(NULL, NULL, 501));
+   CHECK(!murmur_colibri_send_retry("", NULL, 500));
+   CHECK(!murmur_colibri_send_retry(NULL, NULL, 0));
+}
+
 static void
 test_colibri_media(void)
 {
@@ -1644,6 +1663,7 @@ main(int argc, char **argv)
    test_colibri_unread();
    test_colibri_messages();
    test_colibri_media();
+   test_colibri_send_retry();
    test_media_drawing_helpers();
    test_colibri_grouping();
    test_colibri_send_body();

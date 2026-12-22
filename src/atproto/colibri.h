@@ -278,6 +278,16 @@ char *murmur_colibri_send_body(bool via_pds, const char *channel, const char *re
                                const char *rkey, const char *text, const char *created_at);
 
 /*
+ * Whether a failed send should be retried on the other host. `error` is the
+ * XRPC error name, `message` its message and `status` the HTTP status; either
+ * string may be NULL. A host mismatch (wf_colibri_host_mismatch) retries, and so
+ * does an answer that the server does not serve com.atproto.space.*
+ * (wf_colibri_space_unserved). Colibri's client makes the same call on either
+ * route (isHostMismatch, SpacesUnsupported), so this does not look at the route.
+ */
+bool murmur_colibri_send_retry(const char *error, const char *message, long status);
+
+/*
  * Put a parsed channel list into Colibri's sidebar order from a
  * community.listCategories response: channels in no category first, in the
  * order listChannels gave, then each category in display order with its
