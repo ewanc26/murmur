@@ -22,9 +22,30 @@ OPENSSL="$(brew --prefix openssl@3.5)/bin/openssl"
 
 ## Before the first signed release
 
-- [ ] Dry run everything under [Create the key](#create-the-key-once) and [Sign](#sign-and-publish) with a throwaway key in a temporary directory, skipping the upload.
-- [ ] In the dry run, change one byte of a copy of the file and check that verification **fails**.
-- [ ] Delete the throwaway key.
+Dry run the signing commands with a throwaway key on a dummy file. Run this block by itself: it uses a temporary directory, and no release script, `gh` or commit.
+
+```sh
+OPENSSL="$(brew --prefix openssl@3.5)/bin/openssl"
+(
+  set -e
+  cd "$(mktemp -d)"
+  umask 077
+  "$OPENSSL" genpkey -algorithm ML-DSA-87 -aes-256-cbc -out throwaway.pem
+  "$OPENSSL" pkey -in throwaway.pem -pubout -out throwaway.pub.pem
+  echo test > file
+  "$OPENSSL" pkeyutl -sign -rawin -inkey throwaway.pem -in file -out file.sig
+  "$OPENSSL" pkeyutl -verify -rawin -pubin -inkey throwaway.pub.pem -in file -sigfile file.sig
+  echo changed >> file
+  if "$OPENSSL" pkeyutl -verify -rawin -pubin -inkey throwaway.pub.pem -in file -sigfile file.sig; then
+    echo "DRY RUN FAILED: a changed file verified"
+  else
+    echo "dry run passed"
+  fi
+  rm throwaway.pem
+)
+```
+
+- [ ] It ends with `dry run passed`, after one successful and one failed verification.
 
 ## Create the key, once
 
@@ -48,18 +69,20 @@ KEY=/Volumes/<encrypted-drive>/murmur-release-key.pem
 `tools/publish.sh` tags, builds and publishes in one step, so the signature is added straight afterwards. Until it is, the release is unsigned.
 
 1. From a clean, up-to-date `main`, run `tools/release.sh <major|minor|patch>`. It runs the tests and opens the release PR.
-2. When its checks are green, rebase-merge it, then on `main` run `tools/publish.sh <x.y.z>`.
-3. Check that what was uploaded is what was built, then sign it:
+2. When its checks are green, rebase-merge it. Wait for CI on the merged commit on `main` to pass too, then on `main` run `tools/publish.sh <x.y.z>`.
+3. Check that what was uploaded is what was built, then sign it. The `&&` stops at the first failure, before anything is uploaded.
 
 ```sh
+OPENSSL="$(brew --prefix openssl@3.5)/bin/openssl"
+KEY=/Volumes/<encrypted-drive>/murmur-release-key.pem
 V=<x.y.z>
 FILE=murmur-$V.wuhb
 CHECK=$(mktemp -d)
-gh release download "v$V" --repo ewanc26/murmur --dir "$CHECK" --pattern "$FILE"
-cmp "dist/$FILE" "$CHECK/$FILE"   # silent means identical; stop if not
-"$OPENSSL" pkeyutl -sign -rawin -inkey "$KEY" -in "dist/$FILE" -out "dist/$FILE.sig"
+gh release download "v$V" --repo ewanc26/murmur --dir "$CHECK" --pattern "$FILE" &&
+cmp "dist/$FILE" "$CHECK/$FILE" &&
+"$OPENSSL" pkeyutl -sign -rawin -inkey "$KEY" -in "dist/$FILE" -out "dist/$FILE.sig" &&
 "$OPENSSL" pkeyutl -verify -rawin -pubin -inkey docs/release-key.pub.pem \
-  -in "dist/$FILE" -sigfile "dist/$FILE.sig"
+  -in "dist/$FILE" -sigfile "dist/$FILE.sig" &&
 gh release upload "v$V" "dist/$FILE.sig" --repo ewanc26/murmur
 ```
 
@@ -74,13 +97,15 @@ gh release download "v$V" --repo ewanc26/murmur --dir "$FRESH" --pattern "$FILE*
 
 It must print `Signature Verified Successfully`.
 
+If `publish.sh` fails after pushing the tag but before creating the release, running it again stops at the existing tag. Fix the cause, delete that unreleased tag (`git tag -d v<x.y.z>` and `git push origin :refs/tags/v<x.y.z>`), and run it again. Never do this to a tag that has a release.
+
 - [ ] After the first signed release, add these verification steps and the fingerprint to the README.
 
 ## If the key is lost or exposed
 
-**Lost:** make a new key, commit the new public key beside the old one, and say in the release notes and wherever the fingerprint is published that it changed. Old signatures still verify with the old key.
+**Lost:** make a new key. `docs/release-key.pub.pem` is always the current public key, so rename the old one to `docs/release-key-<date retired>.pub.pem`, commit the new one under the usual name, and say in the release notes and wherever the fingerprint is published that it changed. Old signatures still verify with the old key.
 
-**Exposed:** say so publicly first, outside GitHub as well, with the date from which the old key cannot be trusted. Then make a new key, check each published `.wuhb` against my own copy, and re-sign those that match. Mark the old public key as revoked rather than deleting it.
+**Exposed:** say so publicly first, outside GitHub as well, with the date from which the old key cannot be trusted. Then make a new key, check each published `.wuhb` against my own copy, and re-sign those that match. Keep the old public key, renamed to `docs/release-key-<date>-revoked.pub.pem`.
 
 ## The Homebrew App Store
 
