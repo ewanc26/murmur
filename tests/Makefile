@@ -100,6 +100,7 @@ UNIT_SOURCES := \
 	$(SRC)/cache/session_store.c \
 	$(SRC)/cache/colibri_cache.c \
 	$(SRC)/atproto/colibri.c \
+	$(SRC)/atproto/readqueue.c \
 	$(SRC)/atproto/session.c \
 	$(SRC)/atproto/session_auth.c \
 	$(SRC)/atproto/session_colibri.c \

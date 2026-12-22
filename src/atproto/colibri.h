@@ -48,7 +48,8 @@ extern "C" {
 /* Not in Wolfram as a call (its parser is wf_colibri_parse_unread_statuses).
  * From colibri-social/api, packages/lexicons/lexicons/social/colibri/beta/channel/listUnreadStatus.json. */
 #define MURMUR_NSID_LIST_UNREAD      "social.colibri.beta.channel.listUnreadStatus"
-/* From colibri-social/api, packages/lexicons/lexicons/social/colibri/beta/channel/putReadCursors.json. */
+/* Wolfram generates this NSID's types but has no call for it. From
+ * colibri-social/api, packages/lexicons/lexicons/social/colibri/beta/channel/putReadCursors.json. */
 #define MURMUR_NSID_PUT_READ_CURSORS "social.colibri.beta.channel.putReadCursors"
 #define MURMUR_NSID_LIST_MESSAGES    "social.colibri.beta.channel.listMessages"
 #define MURMUR_NSID_POLYFILL_STATUS  "social.colibri.beta.polyfill.getStatus"
@@ -315,8 +316,8 @@ bool murmur_colibri_apply_categories(const char *json, size_t len, murmur_channe
  */
 bool murmur_colibri_apply_unread(const char *json, size_t len, murmur_channel_list *list);
 
-/* The read cursor a message stands for: its placement, else its record key, as
- * Colibri's placementOf does. "" when neither is a TID. */
+/* The read cursor a message stands for: its placement, else (when it has none)
+ * its record key, as Colibri's placementOf does. "" when that is not a TID. */
 const char *murmur_colibri_message_placement(const murmur_message *msg);
 
 /*
