@@ -13,6 +13,8 @@
 
 #include "atproto/readqueue.h"
 #include "atproto/session.h"
+#include "atproto/oauth_code.h"
+#include "atproto/oauth_port.h"
 #include "atproto/colibri.h"
 #include "cache/colibri_cache.h"
 #include "cache/session_store.h"
@@ -20,6 +22,7 @@
 #include "util/log.h"
 #include "util/paths.h"
 #include "util/rng.h"
+#include "util/user.h"
 
 #ifdef MURMUR_HAS_WOLFRAM
 #include <wolfram/agent.h>
@@ -85,6 +88,16 @@ typedef struct {
     char pair_url[MURMUR_OAUTH_URL_MAX];
     char pair_code[MURMUR_OAUTH_CODE_MAX];
 
+    /* Console OAuth. The user is read once at start; the flags and strings
+     * are guarded by `lock`, and `oauth_active` is the worker's. */
+    uint32_t user;
+    bool oauth_active; /* the agent is an OAuth one: never write session.dat */
+    bool oauth_cancel;
+    char oauth_url[MURMUR_OAUTH_AUTH_URL_MAX];
+    char oauth_match[MURMUR_OAUTH_MATCH_SIZE];
+    char oauth_note[MURMUR_MESSAGE_MAX];
+    char oauth_typed[MURMUR_OAUTH_MANUAL_MAX];
+
     /* Colibri, published by the worker and drawn by the screens. Guarded by
      * `lock`. Each is one window: opening another Space or channel replaces
      * it (from the cache first, then the network). */
@@ -111,6 +124,14 @@ typedef struct {
 } murmur_session_core;
 
 extern murmur_session_core g_session;
+
+/* session_oauth.c. None of these needs Wolfram, so the host tests run them. */
+void murmur_session_run_console_oauth(const murmur_job_input *in, murmur_job_result *r, murmur_auth_state *state);
+/* True when there was an OAuth session to resume, whatever came of it. */
+bool murmur_session_resume_oauth(murmur_job_result *r, murmur_auth_state *state);
+/* Revoke and remove this user's OAuth session. False when the server did not
+ * confirm the revocation; the card is cleared either way. */
+bool murmur_session_forget_oauth(void);
 
 /* Core, for the runners. */
 void murmur_session_set_message(murmur_job_result *r, const char *fmt, ...)

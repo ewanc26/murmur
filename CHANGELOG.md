@@ -9,7 +9,12 @@ the GitHub release notes, so keep the `## [x.y.z] - date` headings exact.
 
 ### Added
 
+- The groundwork for signing in by scanning a QR code with your phone: the screen, a typed-code fallback, a session kept for each Wii U user account and revocation on sign-out. **It is not switched on yet.** It needs OAuth support in Wolfram and a relay on croft.click, so this build offers the same ways of signing in as before. ([#45](https://github.com/ewanc26/murmur/issues/45))
 - Channels with unread messages have a dot at their right edge, and a count in a chip when messages mention you, as Colibri reports them. A channel is marked read up to the newest message you have actually seen on the TV, not when you open it. ([#14](https://github.com/ewanc26/murmur/issues/14))
+
+### Changed
+
+- The app password field is now labelled legacy. It still works, and nobody is signed out. ([#45](https://github.com/ewanc26/murmur/issues/45))
 
 ### Fixed
 

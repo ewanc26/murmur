@@ -3,9 +3,11 @@
 /*
  * The sign-in screen.
  *
- * Two flows share this screen (AGENTS.md §7): an app password typed on Murmur's
- * own keyboard, or, with the password left empty, OAuth through a hosted
- * Wolfram OAuth node whose URL goes in the service field.
+ * Three flows share this screen (AGENTS.md §7): an app password typed on
+ * Murmur's own keyboard (legacy), or, with the password left empty, OAuth
+ * through a hosted Wolfram OAuth node whose URL goes in the service field, or,
+ * in a build with an OAuth backend and the service field left alone, console
+ * OAuth: a QR code to approve on a phone (docs/oauth.md).
  *
  * The screen has two modes and they are not a style choice: the GamePad panel
  * is 854x480, and a field list plus a full keyboard does not fit on it at a
@@ -15,6 +17,8 @@
  * exactly what the focus is doing.
  */
 
+#include "atproto/oauth_code.h"
+#include "atproto/oauth_port.h"
 #include "atproto/session.h"
 #include "input/input.h"
 #include "ui/keyboard.h"
@@ -50,6 +54,14 @@ typedef struct {
 
    SDL_Rect hit[MURMUR_SIGNIN_ROWS];
    bool hit_valid;
+
+   /* Console OAuth: the code being typed instead of using the relay, and the
+    * QR code for the URL on screen, encoded once. */
+   bool entering_code;
+   char manual[MURMUR_OAUTH_MANUAL_MAX];
+   char qr_url[MURMUR_OAUTH_AUTH_URL_MAX];
+   uint8_t qr[57 * 57]; /* WF_QR_MAX_SIZE squared */
+   int qr_size;         /* 0 when the URL did not fit */
 } murmur_signin;
 
 void murmur_signin_init(murmur_signin *s);

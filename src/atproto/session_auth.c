@@ -11,6 +11,7 @@ murmur_session_teardown_agent(void)
       wf_agent_free(g_session.wf);
       g_session.wf = NULL;
    }
+   g_session.oauth_active = false;
    /* Where the space repos live is the account's: ask again for the next. */
    g_session.host_mode = WF_COLIBRI_HOST_UNKNOWN;
    g_session.host_mode_known = false;
@@ -112,6 +113,7 @@ murmur_session_run_login(const murmur_job_input *in, murmur_job_result *r, murmu
       return;
    }
 
+   murmur_session_forget_oauth(); /* or the next start would resume it instead */
    if (!murmur_session_publish()) {
       /* Signed in, but the credentials will not outlive this run. Worth saying
        * out loud rather than silently making the user retype next boot. */
@@ -235,6 +237,7 @@ murmur_session_run_oauth(const murmur_job_input *in, murmur_job_result *r, murmu
       murmur_session_set_message(r, "The OAuth node returned an unusable session.");
       return;
    }
+   murmur_session_forget_oauth();
    murmur_session_publish();
    *state = MURMUR_AUTH_SIGNED_IN;
    r->ok = true;
@@ -327,7 +330,7 @@ murmur_session_run_resume(murmur_job_result *r, murmur_auth_state *state)
 void
 murmur_session_run_logout(murmur_job_result *r, murmur_auth_state *state)
 {
-   if (g_session.wf) {
+   if (g_session.wf && !g_session.oauth_active) {
       /* Best effort. Wolfram clears the local session either way, and a user
        * who asked to sign out must end up signed out even if the PDS is
        * unreachable — so a failure here is logged, not surfaced. */
@@ -336,8 +339,8 @@ murmur_session_run_logout(murmur_job_result *r, murmur_auth_state *state)
          MURMUR_LOGW("session: deleteSession failed (%d) — clearing locally anyway",
                      (int) status);
       }
-      murmur_session_teardown_agent();
    }
+   murmur_session_teardown_agent();
 
    murmur_session_store_clear();
    murmur_colibri_cache_clear();

@@ -41,6 +41,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "test_oauth.h"
+
 void murmur_test_set_root(const char *path);
 void murmur_test_log_verbose(int on);
 
@@ -1820,6 +1822,7 @@ main(int argc, char **argv)
    test_colibri_grouping();
    test_colibri_send_body();
    test_colibri_cache();
+   murmur_test_oauth(root, &s_checks, &s_failures);
 
    printf("\n%d checks, %d failures\n", s_checks, s_failures);
    return s_failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;

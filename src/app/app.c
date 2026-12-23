@@ -137,6 +137,7 @@ handle_job_result(murmur_app *app, const murmur_job_result *result)
 {
    switch (result->kind) {
       case MURMUR_JOB_OAUTH:
+      case MURMUR_JOB_OAUTH_CONSOLE:
       case MURMUR_JOB_LOGIN:
          if (result->ok) {
             /* Wolfram has its own copy now, so this one has no reason to live
@@ -145,7 +146,7 @@ handle_job_result(murmur_app *app, const murmur_job_result *result)
             murmur_signin_set_status(&app->signin, "", false);
 
             char message[MURMUR_MESSAGE_MAX];
-            if (result->message[0] && result->kind == MURMUR_JOB_LOGIN) {
+            if (result->message[0] && result->kind != MURMUR_JOB_OAUTH) {
                /* Signed in, but with a caveat worth repeating verbatim. */
                snprintf(message, sizeof(message), "%s", result->message);
                murmur_app_set_notice(app, message, true);
@@ -177,7 +178,9 @@ handle_job_result(murmur_app *app, const murmur_job_result *result)
          break;
 
       case MURMUR_JOB_LOGOUT:
-         murmur_app_set_notice(app, "Signed out.", false);
+         /* A message means the server did not confirm the revocation. */
+         murmur_app_set_notice(app, result->message[0] ? result->message : "Signed out.",
+                               result->message[0] != '\0');
          murmur_signin_init(&app->signin);
          murmur_spaces_view_init(&app->spaces);
          murmur_channels_view_init(&app->channels);
