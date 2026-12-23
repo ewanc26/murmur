@@ -427,15 +427,17 @@ draw_oauth(murmur_signin *s, murmur_render *r, const char *url)
    murmur_draw_text(r, MURMUR_FONT_TITLE, murmur_session_oauth_match(), x, y,
                     MURMUR_COLOUR_TEXT);
    y += title_h + m->gap;
-   const int url_lines = murmur_text_wrapped_lines(r, MURMUR_FONT_CAPTION, url, w);
-   murmur_draw_text_wrapped(r, MURMUR_FONT_CAPTION, url, x, y, w, url_lines,
-                            MURMUR_COLOUR_ACCENT_TEXT);
-   y += url_lines * caption_h + m->gap;
+   /* Leave room for the note: its lines are a little taller than caption_h. */
+   const int step = caption_h + 2 * m->line_gap;
+   const int room = (murmur_content_bottom(r) - y - m->gap) / step - 2;
+   y += murmur_draw_text_wrapped(r, MURMUR_FONT_CAPTION, url, x, y, w,
+                                 room > 1 ? room : 1, MURMUR_COLOUR_ACCENT_TEXT);
+   y += m->gap;
 
    const char *note = murmur_session_oauth_note();
    murmur_draw_text_wrapped(r, MURMUR_FONT_CAPTION,
                             note[0] ? note : "Press A to type the code from your phone instead.",
-                            x, y, w, 3, note[0] ? MURMUR_COLOUR_ERROR : MURMUR_COLOUR_TEXT_DIM);
+                            x, y, w, 2, note[0] ? MURMUR_COLOUR_ERROR : MURMUR_COLOUR_TEXT_DIM);
    murmur_draw_hints(r, "A: type code   B: cancel");
 }
 

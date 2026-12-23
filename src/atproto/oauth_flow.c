@@ -54,6 +54,15 @@ wait_for_code(const murmur_oauth_request *request, const murmur_oauth_hooks *h,
          murmur_relay_answer answer;
          const murmur_relay_status st = h->poll(request->state, &answer, h->userdata);
          last_poll = h->now_ms(h->userdata);
+         /* A cancel made while the call was out still counts. */
+         if (h->cancelled(h->userdata)) {
+            wipe(&answer, sizeof(answer));
+            continue;
+         }
+         if (st == MURMUR_RELAY_CONSUMED) {
+            h->note("The reply was lost on the way. Type the code from your phone, or "
+                    "cancel and start again.", h->userdata);
+         }
          if (st == MURMUR_RELAY_COMPLETE) {
             /* Before anything else: is this the server that was asked? */
             if (strcmp(answer.iss, request->issuer) != 0) {

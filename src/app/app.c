@@ -146,7 +146,7 @@ handle_job_result(murmur_app *app, const murmur_job_result *result)
             murmur_signin_set_status(&app->signin, "", false);
 
             char message[MURMUR_MESSAGE_MAX];
-            if (result->message[0] && result->kind != MURMUR_JOB_OAUTH) {
+            if (result->message[0]) {
                /* Signed in, but with a caveat worth repeating verbatim. */
                snprintf(message, sizeof(message), "%s", result->message);
                murmur_app_set_notice(app, message, true);

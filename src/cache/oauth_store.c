@@ -128,25 +128,34 @@ read_sealed(const char *path, const unsigned char key[MURMUR_STORE_KEY_SIZE],
    return ok;
 }
 
+typedef enum {
+   TEMP_NONE,  /* no whole temporary file */
+   TEMP_MOVED, /* it is the main file now */
+   TEMP_STUCK, /* it is whole but could not be renamed: the only good copy */
+} temp_state;
+
 /* Make a whole temporary file the main one; a partial one is left alone. Fills
  * `out`, when given, with what it held. */
-static bool
+static temp_state
 promote(const char *path, const char *tmp,
         const unsigned char key[MURMUR_STORE_KEY_SIZE], murmur_oauth_record *out)
 {
    murmur_oauth_record *held = out ? out : malloc(sizeof(*held));
    const bool whole = held && read_sealed(tmp, key, held);
+   temp_state state = TEMP_NONE;
    if (whole) {
       remove(path);
+      state = TEMP_MOVED;
       if (rename(tmp, path) != 0) {
          MURMUR_LOGW("oauth store: the session is still in its temporary file");
+         state = TEMP_STUCK;
       }
    }
    if (!out && held) {
       murmur_store_wipe(held, sizeof(*held));
       free(held);
    }
-   return whole;
+   return state;
 }
 
 bool
@@ -177,17 +186,22 @@ murmur_oauth_store_save(uint32_t user, const murmur_oauth_record *record)
              murmur_store_crypt(key, header + MAGIC_LEN + 8, payload, len);
    if (ok) {
       /* An interrupted save leaves the newest tokens in the temporary file, so
-       * put a whole one in place before writing over it. */
-      promote(path, tmp, key, NULL);
+       * put a whole one in place before writing over it. If it will not move,
+       * it stays untouched and the new session is written to the main file, so
+       * that one whole copy exists throughout. */
+      const bool stuck = promote(path, tmp, key, NULL) == TEMP_STUCK;
+      const char *target = stuck ? path : tmp;
 
-      FILE *f = fopen(tmp, "wb");
+      FILE *f = fopen(target, "wb");
       ok = f && fwrite(header, 1, sizeof(header), f) == sizeof(header) &&
            fwrite(payload, 1, len, f) == len;
       if (f && fclose(f) != 0) {
          ok = false;
       }
       if (!ok) {
-         remove(tmp);
+         remove(target);
+      } else if (stuck) {
+         remove(tmp); /* or load() would take the older tokens over these */
       } else {
          /* The Wii U's FAT will not rename over a file. Between these two
           * lines only the temporary file exists, which load() reads. */
@@ -231,7 +245,8 @@ murmur_oauth_store_load(uint32_t user, murmur_oauth_record *out)
 
    /* A whole temporary file is newer than the main one: it was written from a
     * later token, and the older refresh token may already be spent. */
-   const bool ok = promote(path, tmp, key, out) || read_sealed(path, key, out);
+   const bool ok = promote(path, tmp, key, out) != TEMP_NONE ||
+                   read_sealed(path, key, out);
    murmur_store_wipe(key, sizeof(key));
    return ok;
 }

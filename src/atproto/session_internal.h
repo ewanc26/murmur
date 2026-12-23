@@ -90,7 +90,8 @@ typedef struct {
 
     /* Console OAuth. The user is read once at start; the flags and strings
      * are guarded by `lock`, and `oauth_active` is the worker's. */
-    uint32_t user;
+    uint32_t user;    /* 0 when it could not be read: no OAuth then */
+    bool oauth_ready; /* a backend is installed and took the TLS settings */
     bool oauth_active; /* the agent is an OAuth one: never write session.dat */
     bool oauth_cancel;
     char oauth_url[MURMUR_OAUTH_AUTH_URL_MAX];
@@ -132,6 +133,11 @@ bool murmur_session_resume_oauth(murmur_job_result *r, murmur_auth_state *state)
 /* Revoke and remove this user's OAuth session. False when the server did not
  * confirm the revocation; the card is cleared either way. */
 bool murmur_session_forget_oauth(void);
+/* Give the backend the TLS settings; called once, from init. */
+void murmur_session_configure_oauth(void);
+/* Sign-out's half for the app-password store: from an OAuth session, another
+ * account's saved password session is left alone. */
+void murmur_session_clear_password_store(void);
 
 /* Core, for the runners. */
 void murmur_session_set_message(murmur_job_result *r, const char *fmt, ...)
