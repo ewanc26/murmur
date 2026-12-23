@@ -122,7 +122,7 @@ The relay is not trusted with anything but availability. It can drop or delay a 
 One file for each Wii U user account, encrypted as the app-password session is, and separate from it. It holds the issuer, the DID and handle, the PDS, the granted scope, both tokens and the DPoP private key. The key beside the file protects against a stray copy only, as AGENTS.md says of the existing store.
 
 - Refresh tokens are single use. A new one is written to the card, completely, before it is used for anything else. A write interrupted at any point leaves either the old file or the new one readable at the next start.
-- Only the server refusing the grant (`invalid_grant`) clears a session. A network or server error does not. Wolfram does not yet tell these apart ([wolfram#407](https://github.com/ewanc26/wolfram/issues/407)).
+- Only the server refusing the grant (`invalid_grant`) clears a session. A network or server error does not. In [wolfram#411](https://github.com/ewanc26/wolfram/pull/411) (unmerged) that is `WF_ERR_AUTH` from any request.
 
 ### Sign-out
 
