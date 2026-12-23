@@ -23,7 +23,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # The frames the guide uses. Anything else the harness writes stays local.
 SCENES = [
-    "first-run", "sign-in", "pairing", "home", "spaces", "channels",
+    "first-run", "sign-in", "pairing", "qr-sign-in", "home", "spaces", "channels",
     "channel", "compose", "draft", "channel-error", "offtv-channel",
     "spaces-empty", "diagnostics", "channel-scrolled", "channel-media", "channel-files",
     "channel-forward", "viewer",

@@ -60,6 +60,7 @@ typedef enum {
    MURMUR_JOB_CHANNELS,
    MURMUR_JOB_MESSAGES,
    MURMUR_JOB_SEND,
+   MURMUR_JOB_OAUTH_CONSOLE,
 } murmur_job_kind;
 
 typedef struct {
@@ -109,6 +110,19 @@ bool murmur_session_begin_login(const char *service, const char *identifier,
 bool murmur_session_begin_oauth(const char *oauth_node, const char *handle);
 bool murmur_session_begin_resume(void);
 bool murmur_session_begin_logout(void);
+
+/* --- console OAuth (session_oauth.c, docs/oauth.md) --- */
+
+/* False unless this build has an OAuth backend (atproto/oauth_port.h). */
+bool murmur_session_console_oauth_available(void);
+bool murmur_session_begin_console_oauth(const char *handle);
+/* The URL to show while a sign-in waits, its match code and anything to tell
+ * the person meanwhile. Empty otherwise. */
+const char *murmur_session_oauth_url(void);
+const char *murmur_session_oauth_match(void);
+const char *murmur_session_oauth_note(void);
+void murmur_session_oauth_submit_code(const char *typed);
+void murmur_session_oauth_cancel(void);
 
 /* --- Colibri (session_colibri.c) --- */
 

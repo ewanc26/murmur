@@ -1,4 +1,5 @@
 #include "atproto/session_internal.h"
+#include "cache/oauth_store.h"
 #include "util/threadprio.h"
 
 /* Bundled by `make cacert` into romfs/. Without it curl cannot verify any
@@ -174,7 +175,8 @@ murmur_session_threaded(void)
 bool
 murmur_session_has_saved(void)
 {
-   return murmur_session_store_exists();
+   return murmur_session_store_exists() ||
+          (murmur_oauth_port_get() && murmur_oauth_store_exists(g_session.user));
 }
 
 /* --- the jobs themselves --- */
@@ -267,6 +269,11 @@ murmur_session_describe_failure(murmur_job_result *r, wf_status status, murmur_j
 bool
 murmur_session_publish(void)
 {
+   /* An OAuth session is kept by cache/oauth_store.c, and only by it. */
+   if (g_session.oauth_active) {
+      return true;
+   }
+
    wf_session_data data;
    memset(&data, 0, sizeof(data));
    if (wf_agent_get_session_data(g_session.wf, &data) != WF_OK) {
@@ -349,6 +356,19 @@ run_job(murmur_job_kind kind, const murmur_job_input *in, murmur_auth_state *sta
    memset(&r, 0, sizeof(r));
    r.kind = kind;
 
+   /* Signing in with OAuth, resuming it and revoking it need only the backend. */
+   if (kind == MURMUR_JOB_OAUTH_CONSOLE) {
+      murmur_session_run_console_oauth(in, &r, state);
+      return r;
+   }
+   if (kind == MURMUR_JOB_RESUME && murmur_session_resume_oauth(&r, state)) {
+      return r;
+   }
+   if (kind == MURMUR_JOB_LOGOUT && !murmur_session_forget_oauth()) {
+      murmur_session_set_message(&r, "Signed out here. The server did not confirm it: "
+                                     "remove Murmur in your account settings.");
+   }
+
 #ifdef MURMUR_HAS_WOLFRAM
    switch (kind) {
       case MURMUR_JOB_LOGIN:  murmur_session_run_login(in, &r, state);  break;
@@ -359,12 +379,18 @@ run_job(murmur_job_kind kind, const murmur_job_input *in, murmur_auth_state *sta
       case MURMUR_JOB_CHANNELS: murmur_session_run_channels(in, &r, state); break;
       case MURMUR_JOB_MESSAGES: murmur_session_run_messages(in, &r, state); break;
       case MURMUR_JOB_SEND:     murmur_session_run_send(in, &r, state);     break;
+      case MURMUR_JOB_OAUTH_CONSOLE: /* handled above */
       case MURMUR_JOB_NONE:
       default:                                           break;
    }
 #else
    (void) in;
-   (void) state;
+   if (kind == MURMUR_JOB_LOGOUT) {
+      murmur_session_store_clear();
+      *state = MURMUR_AUTH_SIGNED_OUT;
+      r.ok = true;
+      return r;
+   }
    murmur_session_set_message(&r, "This build has no ATProto SDK. Build Wolfram for Wii U "
                    "alongside Murmur — see the README.");
 #endif
@@ -478,6 +504,7 @@ murmur_session_init(void)
    memset(&g_session, 0, sizeof(g_session));
 
    resolve_ca_bundle();
+   g_session.user = murmur_user_persistent_id();
 
    g_session.lock = SDL_CreateMutex();
    g_session.wake = SDL_CreateCond();

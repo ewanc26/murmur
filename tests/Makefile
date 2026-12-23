@@ -77,6 +77,7 @@ WOLFRAM_SOURCES := $(WOLFRAM_ROOT)/src/update/update_core.c \
                    $(WOLFRAM_ROOT)/src/media/media_url.c \
                    $(WOLFRAM_ROOT)/src/colibri/colibri_host.c \
                    $(WOLFRAM_ROOT)/src/colibri/colibri_typed.c \
+                   $(WOLFRAM_ROOT)/src/qr.c \
                    $(WOLFRAM_ROOT)/src/drag.c $(WOLFRAM_ROOT)/src/failure.c \
                    $(WOLFRAM_ROOT)/src/time.c $(WOLFRAM_ROOT)/src/util.c
 # time.c's datetime check is C++, so it is built apart and the link needs the C++ runtime.
@@ -95,10 +96,18 @@ LDLIBS  := $(SDL_LIBS) $(CURL_LIBS) -lmbedcrypto -lm -lpthread
 #---------------------------------------------------------------------------------
 UNIT_SOURCES := \
 	test_main.c \
+	test_oauth.c \
 	host_stubs.c \
 	linkcheck_stubs.c \
 	$(SRC)/cache/session_store.c \
 	$(SRC)/cache/colibri_cache.c \
+	$(SRC)/cache/oauth_store.c \
+	$(SRC)/atproto/oauth_code.c \
+	$(SRC)/atproto/oauth_flow.c \
+	$(SRC)/atproto/oauth_port.c \
+	$(SRC)/atproto/oauth_relay.c \
+	$(SRC)/atproto/oauth_scope.c \
+	$(SRC)/atproto/session_oauth.c \
 	$(SRC)/atproto/colibri.c \
 	$(SRC)/atproto/readqueue.c \
 	$(SRC)/atproto/session.c \

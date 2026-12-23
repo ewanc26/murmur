@@ -1,7 +1,10 @@
 #include "app/signin.h"
 #include "util/log.h"
 
+#include <wolfram/qr.h>
+
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define FIELD_SERVICE    0
@@ -19,7 +22,7 @@ typedef struct {
 static const field_def FIELDS[] = {
    { "Service / OAuth node", "https://auth.example", false },
    { "Handle or email",      "you.bsky.social",      false },
-   { "App password (optional)", "xxxx-xxxx-xxxx-xxxx", true },
+   { "App password (legacy)", "xxxx-xxxx-xxxx-xxxx", true },
 };
 
 static char *
@@ -85,6 +88,42 @@ murmur_signin_set_status(murmur_signin *s, const char *message, bool is_error)
 /* --- input --- */
 
 static void
+forget_code(murmur_signin *s)
+{
+   volatile char *p = s->manual;
+   for (size_t i = 0; i < sizeof(s->manual); i++) {
+      p[i] = '\0';
+   }
+   s->entering_code = false;
+}
+
+/* While a console sign-in waits: A types the code by hand, B gives up. */
+static void
+update_waiting(murmur_signin *s, const murmur_input *in)
+{
+   if (s->entering_code) {
+      switch (murmur_keyboard_update(&s->kb, in)) {
+         case MURMUR_KB_ACCEPTED:
+            murmur_session_oauth_submit_code(s->manual);
+            forget_code(s);
+            break;
+         case MURMUR_KB_CANCELLED:
+            forget_code(s);
+            break;
+         case MURMUR_KB_IDLE:
+         default:
+            break;
+      }
+   } else if (murmur_input_pressed(in, MURMUR_BTN_CONFIRM)) {
+      forget_code(s);
+      s->entering_code = true;
+      murmur_keyboard_open(&s->kb, s->manual, sizeof(s->manual), false, false);
+   } else if (murmur_input_pressed(in, MURMUR_BTN_BACK)) {
+      murmur_session_oauth_cancel();
+   }
+}
+
+static void
 begin_edit(murmur_signin *s, int field)
 {
    size_t capacity = 0;
@@ -105,6 +144,15 @@ murmur_signin_update(murmur_signin *s, const murmur_input *in)
 {
    if (!s || !in) {
       return MURMUR_SIGNIN_STAY;
+   }
+
+   if (murmur_session_busy() && murmur_session_oauth_url()[0]) {
+      update_waiting(s, in);
+      return MURMUR_SIGNIN_STAY;
+   }
+   if (s->entering_code) {
+      /* The wait ended under the keyboard. */
+      forget_code(s);
    }
 
    /* A request is in flight: the screen is showing progress, and letting the
@@ -303,14 +351,103 @@ draw_pairing(murmur_render *r, const char *url, const char *code)
    murmur_draw_hints(r, "Waiting...");
 }
 
+/* Encode the URL once; drawing runs every frame. */
+static void
+encode_qr(murmur_signin *s, const char *url)
+{
+   if (strcmp(s->qr_url, url) == 0) {
+      return;
+   }
+   snprintf(s->qr_url, sizeof(s->qr_url), "%s", url);
+   s->qr_size = 0;
+
+   uint8_t *modules = NULL;
+   int size = 0;
+   if (wf_qr_encode(url, WF_QR_ECC_L, &modules, &size) == WF_OK &&
+       (size_t) size * (size_t) size <= sizeof(s->qr)) {
+      memcpy(s->qr, modules, (size_t) size * (size_t) size);
+      s->qr_size = size;
+   }
+   free(modules);
+}
+
+/* Black on white with its four-module quiet zone, whatever the theme: that is
+ * what phone cameras read. Whole pixels per module. */
+static void
+draw_qr(const murmur_signin *s, murmur_render *r, int x, int y, int side)
+{
+   const int across = s->qr_size + 8;
+   const int scale = s->qr_size > 0 ? side / across : 0;
+   if (scale < 1) {
+      return;
+   }
+   const SDL_Color white = { 255, 255, 255, 255 };
+   const SDL_Color black = { 0, 0, 0, 255 };
+   const SDL_Rect back = { x, y, across * scale, across * scale };
+   murmur_fill_rect(r, &back, white);
+   for (int row = 0; row < s->qr_size; row++) {
+      for (int col = 0; col < s->qr_size; col++) {
+         if (s->qr[row * s->qr_size + col]) {
+            const SDL_Rect cell = { x + (col + 4) * scale, y + (row + 4) * scale,
+                                    scale, scale };
+            murmur_fill_rect(r, &cell, black);
+         }
+      }
+   }
+}
+
+static void
+draw_oauth(murmur_signin *s, murmur_render *r, const char *url)
+{
+   const murmur_metrics *m = murmur_render_metrics(r);
+   murmur_draw_page_title(r, "Sign in", "Scan with your phone to approve");
+
+   const int top = murmur_content_top(r);
+   const int height = murmur_content_bottom(r) - top - m->gap;
+   const int half = (m->width - 2 * m->pad_edge) / 2;
+   const int side = height < half ? height : half;
+
+   encode_qr(s, url);
+   draw_qr(s, r, m->pad_edge, top, side);
+   if (s->qr_size == 0) {
+      murmur_draw_text_wrapped(r, MURMUR_FONT_BODY,
+                               "This link is too long for a QR code. Type it into your phone.",
+                               m->pad_edge, top, side, 5, MURMUR_COLOUR_ERROR);
+   }
+
+   const int x = m->pad_edge + side + m->pad_tile;
+   const int w = m->width - m->pad_edge - x;
+   const int caption_h = murmur_font_line_height(r, MURMUR_FONT_CAPTION);
+   const int title_h = murmur_font_line_height(r, MURMUR_FONT_TITLE);
+   int y = top;
+
+   murmur_draw_text(r, MURMUR_FONT_CAPTION, "Your phone should show this code:", x, y,
+                    MURMUR_COLOUR_TEXT_DIM);
+   y += caption_h + m->line_gap;
+   murmur_draw_text(r, MURMUR_FONT_TITLE, murmur_session_oauth_match(), x, y,
+                    MURMUR_COLOUR_TEXT);
+   y += title_h + m->gap;
+   const int url_lines = murmur_text_wrapped_lines(r, MURMUR_FONT_CAPTION, url, w);
+   murmur_draw_text_wrapped(r, MURMUR_FONT_CAPTION, url, x, y, w, url_lines,
+                            MURMUR_COLOUR_ACCENT_TEXT);
+   y += url_lines * caption_h + m->gap;
+
+   const char *note = murmur_session_oauth_note();
+   murmur_draw_text_wrapped(r, MURMUR_FONT_CAPTION,
+                            note[0] ? note : "Press A to type the code from your phone instead.",
+                            x, y, w, 3, note[0] ? MURMUR_COLOUR_ERROR : MURMUR_COLOUR_TEXT_DIM);
+   murmur_draw_hints(r, "A: type code   B: cancel");
+}
+
 /* The whole-screen single-field view used while the keyboard is up. */
 static void
 draw_editing(murmur_signin *s, murmur_render *r, murmur_surface_id surface)
 {
    const murmur_metrics *m = murmur_render_metrics(r);
    const int field = s->editing;
+   const char *label = field < 0 ? "Code from your phone" : FIELDS[field].label;
 
-   murmur_draw_page_title(r, FIELDS[field].label,
+   murmur_draw_page_title(r, label,
                           field == FIELD_PASSWORD
                              ? "App password, not your account password"
                              : "A / touch: type     B: backspace");
@@ -322,7 +459,7 @@ draw_editing(murmur_signin *s, murmur_render *r, murmur_surface_id surface)
       char shown[128];
       char caption[96];
       murmur_keyboard_display_text(&s->kb, shown, sizeof(shown));
-      snprintf(caption, sizeof(caption), "%s, on the GamePad", FIELDS[field].label);
+      snprintf(caption, sizeof(caption), "%s, on the GamePad", label);
       const SDL_Rect panel = murmur_typing_area(r);
       murmur_draw_typing_panel(r, &panel, caption, shown);
       return;
@@ -477,7 +614,15 @@ murmur_signin_draw(murmur_signin *s, murmur_render *r, murmur_surface_id surface
    }
 
    const char *pair_url = murmur_session_pair_url();
-   if (murmur_session_busy() && pair_url && pair_url[0]) {
+   const char *oauth_url = murmur_session_oauth_url();
+   if (murmur_session_busy() && oauth_url[0]) {
+      /* The TV keeps the QR code up while the GamePad takes a typed code. */
+      if (s->entering_code && !murmur_render_reader(r)) {
+         draw_editing(s, r, surface);
+      } else {
+         draw_oauth(s, r, oauth_url);
+      }
+   } else if (murmur_session_busy() && pair_url && pair_url[0]) {
       draw_pairing(r, pair_url, murmur_session_pair_code());
    } else if (s->editing >= 0) {
       draw_editing(s, r, surface);

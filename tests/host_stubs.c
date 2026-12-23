@@ -10,6 +10,7 @@
 
 #include "util/log.h"
 #include "util/paths.h"
+#include "util/user.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -120,4 +121,19 @@ murmur_log_write(murmur_log_level level, const char *file, int line,
    vfprintf(stderr, fmt, ap);
    va_end(ap);
    fputc('\n', stderr);
+}
+
+/* The Wii U user account, which a test may change to play someone else. */
+static uint32_t s_user = 0x80000001u;
+
+void
+murmur_test_set_user(uint32_t user)
+{
+   s_user = user;
+}
+
+uint32_t
+murmur_user_persistent_id(void)
+{
+   return s_user;
 }

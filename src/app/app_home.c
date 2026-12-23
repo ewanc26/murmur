@@ -181,6 +181,15 @@ murmur_app_update_home(murmur_app *app, const murmur_input *in)
    }
 }
 
+/* Whether the service field was left alone, so no OAuth node was named. */
+static bool
+default_service(const char *typed)
+{
+   char url[MURMUR_SERVICE_MAX];
+   return murmur_session_normalise_service(typed, url, sizeof(url)) &&
+          strcmp(url, murmur_session_default_service()) == 0;
+}
+
 void
 murmur_app_update_signin(murmur_app *app, const murmur_input *in)
 {
@@ -195,6 +204,13 @@ murmur_app_update_signin(murmur_app *app, const murmur_input *in)
             if (!murmur_session_begin_login(app->signin.service,
                                             app->signin.identifier,
                                             app->signin.password)) {
+               murmur_signin_set_status(&app->signin,
+                                        "Could not start the sign-in request.", true);
+            } else {
+               murmur_signin_set_status(&app->signin, "", false);
+            }
+         } else if (murmur_session_console_oauth_available() && default_service(app->signin.service)) {
+            if (!murmur_session_begin_console_oauth(app->signin.identifier)) {
                murmur_signin_set_status(&app->signin,
                                         "Could not start the sign-in request.", true);
             } else {

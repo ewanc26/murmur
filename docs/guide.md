@@ -41,10 +41,16 @@ TV display switches between TV plus GamePad and Off-TV Play, where the TV goes i
 
 There are two ways:
 
-- **App password.** Fill in the server (`https://bsky.social` unless your account lives elsewhere), your handle and an app password, then choose Sign in. Not your account password.
+- **App password (legacy).** Fill in the server (`https://bsky.social` unless your account lives elsewhere), your handle and an app password, then choose Sign in. Not your account password.
 - **OAuth, through a node.** Put the URL of a Wolfram OAuth node in the server field, your handle in the next, and leave the app password empty. Murmur shows a link and a code; open the link on a phone or computer, sign in there, and Murmur carries on by itself. While it waits, the screen shows only the link and the code, large enough to read from across the room. Colibri may not accept a node session yet; the README says why.
 
 ![Waiting for a pairing](mockups/pairing-tv.png)
+
+### Scanning a code (not switched on yet)
+
+A build with OAuth support adds a third way: leave the server field and the app password empty, enter your handle and choose Sign in. Murmur shows a QR code on both screens. Scan it, approve on your phone, and check that the phone shows the same code as the console. Press **A** to type the code your phone gives you instead, or **B** to cancel. No released build does this yet.
+
+![Waiting for approval on a phone](mockups/qr-sign-in-tv.png)
 
 Once you are in, Murmur opens your Spaces.
 

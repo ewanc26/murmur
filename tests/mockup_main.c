@@ -734,9 +734,23 @@ main(int argc, char **argv)
    save(g_tv, "pairing", "tv");
    save(g_drc, "pairing", "drc");
    SDL_LockMutex(g_session.lock);
-   g_session.busy = false;
    g_session.pair_url[0] = '\0';
    g_session.pair_code[0] = '\0';
+   /* Console OAuth waiting for approval, with an invented request: the QR
+    * code is real and leads nowhere. */
+   snprintf(g_session.oauth_url, sizeof g_session.oauth_url,
+            "https://pds.example/oauth/authorize?client_id=https%%3A%%2F%%2Fcroft.click"
+            "%%2Foauth%%2Fmurmur%%2Fclient-metadata.json&request_uri=urn%%3Aietf%%3Aparams"
+            "%%3Aoauth%%3Arequest_uri%%3Areq-0123456789abcdef0123456789abcdef");
+   snprintf(g_session.oauth_match, sizeof g_session.oauth_match, "D21F-0EDF");
+   SDL_UnlockMutex(g_session.lock);
+   draw_frame();
+   save(g_tv, "qr-sign-in", "tv");
+   save(g_drc, "qr-sign-in", "drc");
+   SDL_LockMutex(g_session.lock);
+   g_session.busy = false;
+   g_session.oauth_url[0] = '\0';
+   g_session.oauth_match[0] = '\0';
    SDL_UnlockMutex(g_session.lock);
    while (murmur_app_screen(g_app) != MURMUR_SCREEN_HOME) {
       press(MURMUR_BTN_BACK);

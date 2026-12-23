@@ -1,0 +1,735 @@
+/*
+ * Console OAuth: everything on Murmur's side of atproto/oauth_port.h, against a
+ * fake backend and a fake clock. No authorisation server or relay is involved,
+ * so nothing here says that signing in works.
+ */
+
+#include "test_oauth.h"
+
+#include "app/signin.h"
+#include "atproto/oauth_code.h"
+#include "atproto/oauth_flow.h"
+#include "atproto/session.h"
+#include "cache/oauth_store.h"
+#include "cache/session_store.h"
+#include "util/rng.h"
+
+#include <SDL.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+void murmur_test_set_user(uint32_t user);
+
+static int *s_checks;
+static int *s_failures;
+
+#define CHECK(cond)                                                            \
+   do {                                                                        \
+      (*s_checks)++;                                                           \
+      if (!(cond)) {                                                           \
+         (*s_failures)++;                                                      \
+         fprintf(stderr, "  FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);     \
+      }                                                                        \
+   } while (0)
+
+/* The vectors docs/oauth.md publishes for every client. */
+#define STATE  "c29tZS1yYW5kb20tc3RhdGUtdmFsdWUtZm9yLXRlc3Rz"
+#define CODE   "cod-0123456789abcdef"
+#define ISSUER "https://pds.example.com"
+#define MATCH  "D21F-0EDF"
+#define MANUAL CODE ".47943552"
+
+/* --- strings --- */
+
+static void
+test_strings(void)
+{
+   printf("- oauth handles, match code and typed code\n");
+
+   char out[MURMUR_OAUTH_HANDLE_MAX];
+   CHECK(murmur_oauth_normalise_handle("  @Alice.Example.COM ", out, sizeof(out)));
+   CHECK(strcmp(out, "alice.example.com") == 0);
+   const char *const bad[] = { "",          "did:plc:abc123",  "a@example.com",
+                               "https://x.y", "nodot",         "a..b",
+                               ".a.b",      "a.b.",            "a b.example" };
+   for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+      CHECK(!murmur_oauth_normalise_handle(bad[i], out, sizeof(out)));
+   }
+   CHECK(!murmur_oauth_normalise_handle("alice.example.com", out, 8));
+
+   char match[MURMUR_OAUTH_MATCH_SIZE];
+   murmur_oauth_match_code(STATE, match);
+   CHECK(strcmp(match, MATCH) == 0);
+
+   char code[MURMUR_OAUTH_AUTHCODE_MAX];
+   CHECK(murmur_oauth_manual_code(MANUAL, STATE, ISSUER, code, sizeof(code)));
+   CHECK(strcmp(code, CODE) == 0);
+   CHECK(murmur_oauth_manual_code(" cod-01234567 89abcdef . 47943552 ", STATE, ISSUER,
+                                  code, sizeof(code)));
+   CHECK(!murmur_oauth_manual_code(CODE ".47943553", STATE, ISSUER, code, sizeof(code)));
+   CHECK(code[0] == '\0');
+   CHECK(!murmur_oauth_manual_code("cod-1123456789abcdef.47943552", STATE, ISSUER,
+                                   code, sizeof(code)));
+   CHECK(!murmur_oauth_manual_code(MANUAL, "another-state", ISSUER, code, sizeof(code)));
+   CHECK(!murmur_oauth_manual_code(MANUAL, STATE, "https://evil.example", code,
+                                   sizeof(code)));
+   CHECK(!murmur_oauth_manual_code(CODE, STATE, ISSUER, code, sizeof(code)));
+   CHECK(!murmur_oauth_manual_code(MANUAL, STATE, ISSUER, code, 4));
+}
+
+/* --- scope --- */
+
+#define AUD "?aud=did:web:api.colibri.social%23colibri_appview"
+#define READS                                                                  \
+   "atproto rpc:social.colibri.beta.actor.listCommunities" AUD                 \
+   " rpc:social.colibri.beta.community.listChannels" AUD                       \
+   " rpc:social.colibri.beta.channel.listMessages" AUD
+#define SPACE "space:social.colibri.beta.channel.text"
+
+static void
+test_scope(void)
+{
+   printf("- oauth granted scope\n");
+
+   murmur_oauth_grant g = murmur_oauth_check_scope(MURMUR_OAUTH_SCOPE);
+   CHECK(g.sign_in && g.categories && g.unread && g.mark_read);
+   CHECK(g.send_appview && g.send_pds);
+   CHECK(strstr(MURMUR_OAUTH_SCOPE, "transition:") == NULL);
+   CHECK(strstr(MURMUR_OAUTH_SCOPE, "include:") == NULL);
+   CHECK(strstr(MURMUR_OAUTH_SCOPE, "blob:") == NULL);
+
+   g = murmur_oauth_check_scope(READS);
+   CHECK(g.sign_in);
+   CHECK(!g.categories && !g.unread && !g.mark_read && !g.send_appview && !g.send_pds);
+
+   /* lxm= form, parameters swapped, several methods in one, aud unencoded. */
+   g = murmur_oauth_check_scope(
+      "rpc?aud=did:web:api.colibri.social#colibri_appview"
+      "&lxm=social.colibri.beta.actor.listCommunities"
+      "&lxm=social.colibri.beta.community.listChannels"
+      "&lxm=social.colibri.beta.channel.listMessages atproto");
+   CHECK(g.sign_in);
+   g = murmur_oauth_check_scope(
+      "atproto rpc:social.colibri.beta.actor.listCommunities?aud=*"
+      " rpc:social.colibri.beta.community.listChannels?aud=*"
+      " rpc:social.colibri.beta.channel.listMessages?aud=*");
+   CHECK(g.sign_in);
+
+   CHECK(!murmur_oauth_check_scope("").sign_in);
+   CHECK(!murmur_oauth_check_scope(NULL).sign_in);
+   CHECK(!murmur_oauth_check_scope("atproto transition:generic").sign_in);
+   /* Another service, no audience, or no atproto. */
+   CHECK(!murmur_oauth_check_scope(
+             "atproto rpc:social.colibri.beta.actor.listCommunities?aud=did:web:x%23y"
+             " rpc:social.colibri.beta.community.listChannels" AUD
+             " rpc:social.colibri.beta.channel.listMessages" AUD)
+             .sign_in);
+   CHECK(!murmur_oauth_check_scope(
+             "atproto rpc:social.colibri.beta.actor.listCommunities"
+             " rpc:social.colibri.beta.community.listChannels" AUD
+             " rpc:social.colibri.beta.channel.listMessages" AUD)
+             .sign_in);
+   CHECK(!murmur_oauth_check_scope(&(READS)[8]).sign_in);
+
+   CHECK(murmur_oauth_check_scope(SPACE "?authority=*").send_pds);
+   CHECK(!murmur_oauth_check_scope(SPACE "?collection=social.colibri.beta.message").send_pds);
+   CHECK(!murmur_oauth_check_scope(SPACE "?authority=*&skey=general").send_pds);
+   CHECK(!murmur_oauth_check_scope(SPACE "?authority=*&action=read").send_pds);
+   CHECK(!murmur_oauth_check_scope(SPACE "?authority=*&collection=other.thing").send_pds);
+   CHECK(!murmur_oauth_check_scope("space:social.colibri.beta.channel.voice?authority=*")
+             .send_pds);
+
+   /* An AppView write is only used once the status call says to. */
+   CHECK(!murmur_oauth_check_scope("rpc:social.colibri.beta.polyfill.applyWrites" AUD)
+             .send_appview);
+}
+
+/* --- relay messages --- */
+
+static murmur_relay_status
+parse(const char *json, murmur_relay_answer *a)
+{
+   return murmur_relay_parse(json, strlen(json), a);
+}
+
+static void
+test_relay(void)
+{
+   printf("- oauth relay messages\n");
+
+   char body[64];
+   CHECK(murmur_relay_body("abc", body, sizeof(body)));
+   CHECK(strcmp(body, "{\"state\":\"abc\"}") == 0);
+   CHECK(!murmur_relay_body(STATE, body, 16));
+
+   murmur_relay_answer a;
+   CHECK(parse("{\"status\":\"pending\"}", &a) == MURMUR_RELAY_PENDING);
+   CHECK(parse("{\"status\":\"complete\",\"code\":\"c\",\"iss\":\"" ISSUER "\"}", &a) ==
+         MURMUR_RELAY_COMPLETE);
+   CHECK(strcmp(a.code, "c") == 0 && strcmp(a.iss, ISSUER) == 0);
+   CHECK(parse("{\"status\":\"complete\",\"error\":\"access_denied\"}", &a) ==
+         MURMUR_RELAY_COMPLETE);
+   CHECK(strcmp(a.error, "access_denied") == 0);
+   CHECK(parse("{\"status\":\"complete\"}", &a) == MURMUR_RELAY_UNREACHABLE);
+   CHECK(parse("{\"status\":\"complete\",\"code\":7}", &a) == MURMUR_RELAY_UNREACHABLE);
+   CHECK(parse("<html>", &a) == MURMUR_RELAY_UNREACHABLE);
+   CHECK(a.code[0] == '\0');
+}
+
+/* --- the store --- */
+
+static void
+file_path(char *out, size_t size, const char *root, const char *name)
+{
+   snprintf(out, size, "%s/%s", root, name);
+}
+
+static size_t
+slurp(const char *path, unsigned char *out, size_t size)
+{
+   FILE *f = fopen(path, "rb");
+   if (!f) {
+      return 0;
+   }
+   const size_t n = fread(out, 1, size, f);
+   fclose(f);
+   return n;
+}
+
+static void
+spit(const char *path, const unsigned char *data, size_t n)
+{
+   FILE *f = fopen(path, "wb");
+   if (f) {
+      fwrite(data, 1, n, f);
+      fclose(f);
+   }
+}
+
+static murmur_oauth_record
+record_for(const char *session)
+{
+   murmur_oauth_record r;
+   memset(&r, 0, sizeof(r));
+   snprintf(r.did, sizeof(r.did), "did:plc:tester");
+   snprintf(r.handle, sizeof(r.handle), "tester.example.com");
+   snprintf(r.issuer, sizeof(r.issuer), ISSUER);
+   snprintf(r.scope, sizeof(r.scope), "%s", MURMUR_OAUTH_SCOPE);
+   snprintf(r.session, sizeof(r.session), "%s", session);
+   return r;
+}
+
+static void
+test_store(const char *root)
+{
+   printf("- oauth store\n");
+
+   static unsigned char old_file[20000], new_file[20000];
+   char dat[512], tmp[512], key[512];
+   file_path(dat, sizeof(dat), root, "oauth-00000001.dat");
+   file_path(tmp, sizeof(tmp), root, "oauth-00000001.tmp");
+   file_path(key, sizeof(key), root, "oauth-00000001.key");
+   murmur_oauth_store_clear(1);
+   murmur_oauth_store_clear(2);
+
+   murmur_oauth_record out;
+   CHECK(!murmur_oauth_store_exists(1));
+   CHECK(!murmur_oauth_store_load(1, &out));
+   CHECK(slurp(key, old_file, sizeof(old_file)) == 0); /* a load makes no key */
+
+   const murmur_oauth_record a = record_for("refresh-AAAA");
+   const murmur_oauth_record b = record_for("refresh-BBBB");
+   CHECK(murmur_oauth_store_save(1, &a));
+   CHECK(murmur_oauth_store_exists(1));
+   CHECK(murmur_oauth_store_load(1, &out));
+   CHECK(memcmp(&out, &a, sizeof(a)) == 0);
+
+   const size_t old_size = slurp(dat, old_file, sizeof(old_file));
+   CHECK(old_size > 0);
+   bool plain = false;
+   for (size_t i = 0; i + 12 <= old_size; i++) {
+      plain |= memcmp(old_file + i, "refresh-AAAA", 12) == 0;
+   }
+   CHECK(!plain);
+
+   /* Each Wii U user has their own. */
+   CHECK(!murmur_oauth_store_load(2, &out));
+   CHECK(murmur_oauth_store_save(2, &b));
+   CHECK(murmur_oauth_store_load(1, &out) && strcmp(out.session, "refresh-AAAA") == 0);
+   CHECK(murmur_oauth_store_clear(2));
+   CHECK(!murmur_oauth_store_exists(2));
+   CHECK(murmur_oauth_store_load(1, &out));
+
+   /* Power cut after the temporary file was written, before the old one went:
+    * the temporary file is the newer token. */
+   CHECK(murmur_oauth_store_save(1, &b));
+   const size_t new_size = slurp(dat, new_file, sizeof(new_file));
+   spit(dat, old_file, old_size);
+   spit(tmp, new_file, new_size);
+   CHECK(murmur_oauth_store_load(1, &out) && strcmp(out.session, "refresh-BBBB") == 0);
+   CHECK(slurp(tmp, old_file + old_size, 1) == 0);
+
+   /* Cut between removing the old file and renaming. */
+   remove(dat);
+   spit(tmp, new_file, new_size);
+   CHECK(murmur_oauth_store_exists(1));
+   CHECK(murmur_oauth_store_load(1, &out) && strcmp(out.session, "refresh-BBBB") == 0);
+
+   /* Cut while writing the temporary file: the old one still holds. */
+   spit(tmp, new_file, new_size / 2);
+   CHECK(murmur_oauth_store_load(1, &out) && strcmp(out.session, "refresh-BBBB") == 0);
+
+   /* A save over either leftover still works. */
+   remove(dat);
+   spit(tmp, new_file, new_size);
+   CHECK(murmur_oauth_store_save(1, &a));
+   CHECK(murmur_oauth_store_load(1, &out) && strcmp(out.session, "refresh-AAAA") == 0);
+
+   /* Damage reads as nothing, and leaves nothing behind in `out`. */
+   const size_t n = slurp(dat, new_file, sizeof(new_file));
+   spit(dat, new_file, n - 3);
+   remove(tmp);
+   CHECK(!murmur_oauth_store_load(1, &out));
+   CHECK(out.session[0] == '\0' && out.did[0] == '\0');
+
+   /* A field with no room for its terminator is refused, not clipped. */
+   static murmur_oauth_record full;
+   full = a;
+   memset(full.session, 'x', sizeof(full.session));
+   CHECK(!murmur_oauth_store_save(1, &full));
+
+   CHECK(murmur_oauth_store_clear(1));
+   CHECK(slurp(dat, old_file, 1) == 0 && slurp(key, old_file, 1) == 0);
+}
+
+/* --- a fake backend --- */
+
+static struct {
+   int begins, completes, revokes, opens;
+   murmur_oauth_status begin, complete, revoke, open;
+   const char *granted;
+   unsigned expires_in;
+   char code[MURMUR_OAUTH_AUTHCODE_MAX];
+   bool rotate;
+} fake;
+
+static void
+fake_reset(void)
+{
+   memset(&fake, 0, sizeof(fake));
+   fake.granted = MURMUR_OAUTH_SCOPE;
+}
+
+static murmur_oauth_status
+fake_begin(const char *handle, const char *client_id, const char *redirect_uri,
+           const char *scope, murmur_oauth_request *out, char *message, size_t size)
+{
+   (void) handle;
+   (void) message;
+   (void) size;
+   fake.begins++;
+   if (strcmp(client_id, MURMUR_OAUTH_CLIENT_ID) != 0 ||
+       strcmp(redirect_uri, MURMUR_OAUTH_REDIRECT_URI) != 0 ||
+       strcmp(scope, MURMUR_OAUTH_SCOPE) != 0) {
+      return MURMUR_OAUTH_FAILED;
+   }
+   snprintf(out->url, sizeof(out->url), ISSUER "/oauth/authorize?request_uri=req-1");
+   snprintf(out->state, sizeof(out->state), STATE);
+   snprintf(out->issuer, sizeof(out->issuer), ISSUER);
+   out->expires_in = fake.expires_in;
+   return fake.begin;
+}
+
+static murmur_oauth_status
+fake_complete(const murmur_oauth_request *request, const char *code, const char *iss,
+              murmur_oauth_record *out, char *message, size_t size)
+{
+   (void) request;
+   (void) iss;
+   (void) message;
+   (void) size;
+   fake.completes++;
+   snprintf(fake.code, sizeof(fake.code), "%s", code);
+   *out = record_for("refresh-1");
+   snprintf(out->scope, sizeof(out->scope), "%s", fake.granted);
+   return fake.complete;
+}
+
+static murmur_oauth_status
+fake_revoke(const murmur_oauth_record *record)
+{
+   (void) record;
+   fake.revokes++;
+   return fake.revoke;
+}
+
+static murmur_oauth_status
+fake_open(const murmur_oauth_record *record, murmur_oauth_persist_fn persist,
+          void *userdata, struct wf_agent **out)
+{
+   fake.opens++;
+   *out = NULL;
+   if (fake.rotate) {
+      murmur_oauth_record next = *record;
+      snprintf(next.session, sizeof(next.session), "refresh-2");
+      if (!persist(&next, userdata)) {
+         return MURMUR_OAUTH_FAILED;
+      }
+   }
+   return fake.open;
+}
+
+static const murmur_oauth_port FAKE = { fake_begin, fake_complete, fake_revoke, fake_open };
+
+/* --- the flow, against a fake clock --- */
+
+static struct {
+   uint32_t now;
+   uint32_t cancel_at, manual_at, manual_again_at;
+   const char *manual, *manual_again;
+   murmur_relay_status answers[8];
+   int answer_count, polls, notes, shown;
+   uint32_t poll_times[8];
+   const char *iss, *error;
+} sim;
+
+static void
+sim_reset(uint32_t start)
+{
+   memset(&sim, 0, sizeof(sim));
+   sim.now = start;
+   sim.iss = ISSUER;
+}
+
+static uint32_t sim_now(void *u) { (void) u; return sim.now; }
+static void sim_sleep(uint32_t ms, void *u) { (void) u; sim.now += ms; }
+static bool sim_cancelled(void *u) { (void) u; return sim.cancel_at && sim.now >= sim.cancel_at; }
+
+static bool
+sim_manual(char *out, size_t size, void *u)
+{
+   (void) u;
+   if (sim.manual && sim.now >= sim.manual_at) {
+      snprintf(out, size, "%s", sim.manual);
+      sim.manual = NULL;
+      return true;
+   }
+   if (!sim.manual && sim.manual_again && sim.now >= sim.manual_again_at) {
+      snprintf(out, size, "%s", sim.manual_again);
+      sim.manual_again = NULL;
+      return true;
+   }
+   return false;
+}
+
+static void
+sim_show(const murmur_oauth_request *request, const char *match, void *u)
+{
+   (void) request;
+   (void) u;
+   sim.shown += strcmp(match, MATCH) == 0;
+}
+
+static void sim_note(const char *m, void *u) { (void) m; (void) u; sim.notes++; }
+
+static murmur_relay_status
+sim_poll(const char *state, murmur_relay_answer *out, void *u)
+{
+   (void) state;
+   (void) u;
+   memset(out, 0, sizeof(*out));
+   const int i = sim.polls++;
+   if (i < 8) {
+      sim.poll_times[i] = sim.now;
+   }
+   const murmur_relay_status st =
+      i < sim.answer_count ? sim.answers[i] : MURMUR_RELAY_PENDING;
+   if (st == MURMUR_RELAY_COMPLETE) {
+      snprintf(out->iss, sizeof(out->iss), "%s", sim.iss);
+      if (sim.error) {
+         snprintf(out->error, sizeof(out->error), "%s", sim.error);
+      } else {
+         snprintf(out->code, sizeof(out->code), "%s", CODE);
+      }
+   }
+   return st;
+}
+
+static const murmur_oauth_hooks HOOKS = {
+   sim_now, sim_sleep, sim_cancelled, sim_manual, sim_show, sim_note, sim_poll, NULL,
+};
+
+static murmur_oauth_record s_record;
+static char s_message[MURMUR_MESSAGE_MAX];
+
+static murmur_oauth_status
+run(const char *handle)
+{
+   murmur_oauth_grant grant;
+   return murmur_oauth_flow_run(&FAKE, handle, &HOOKS, &s_record, &grant, s_message,
+                                sizeof(s_message));
+}
+
+static void
+test_flow(void)
+{
+   printf("- oauth sign-in flow\n");
+
+   /* Through the relay. */
+   fake_reset();
+   sim_reset(1000);
+   sim.answers[1] = MURMUR_RELAY_COMPLETE;
+   sim.answer_count = 2;
+   CHECK(run("tester.example.com") == MURMUR_OAUTH_OK);
+   CHECK(sim.shown == 1 && sim.polls == 2);
+   CHECK(sim.poll_times[0] == 1000 + MURMUR_OAUTH_POLL_MS);
+   CHECK(strcmp(fake.code, CODE) == 0);
+   CHECK(strcmp(s_record.did, "did:plc:tester") == 0);
+
+   /* Typed: a wrong one is reported and the wait goes on. */
+   fake_reset();
+   sim_reset(0);
+   sim.manual = CODE ".00000000";
+   sim.manual_at = 500;
+   sim.manual_again = MANUAL;
+   sim.manual_again_at = 900;
+   CHECK(run("tester.example.com") == MURMUR_OAUTH_OK);
+   CHECK(sim.notes == 1 && sim.polls == 0 && strcmp(fake.code, CODE) == 0);
+
+   fake_reset();
+   sim_reset(0);
+   sim.cancel_at = 700;
+   CHECK(run("tester.example.com") == MURMUR_OAUTH_FAILED);
+   CHECK(fake.completes == 0 && s_message[0] != '\0');
+
+   /* The window is the request's when shorter, across a clock wrap. */
+   fake_reset();
+   fake.expires_in = 10;
+   sim_reset(UINT32_MAX - 2000);
+   const uint32_t start = sim.now;
+   CHECK(run("tester.example.com") == MURMUR_OAUTH_FAILED);
+   CHECK(sim.now - start >= 10000 && sim.now - start < 10500);
+   CHECK(sim.polls == 3);
+
+   fake_reset();
+   sim_reset(0);
+   CHECK(run("tester.example.com") == MURMUR_OAUTH_FAILED);
+   CHECK(sim.now >= MURMUR_OAUTH_WAIT_MAX_MS &&
+         sim.now < MURMUR_OAUTH_WAIT_MAX_MS + 500);
+
+   /* Rate limiting doubles the wait. */
+   fake_reset();
+   sim_reset(0);
+   sim.answers[0] = sim.answers[1] = MURMUR_RELAY_RATE_LIMITED;
+   sim.answers[2] = MURMUR_RELAY_UNREACHABLE;
+   sim.answers[3] = MURMUR_RELAY_COMPLETE;
+   sim.answer_count = 4;
+   CHECK(run("tester.example.com") == MURMUR_OAUTH_OK);
+   CHECK(sim.poll_times[1] - sim.poll_times[0] == 6000);
+   CHECK(sim.poll_times[2] - sim.poll_times[1] == 12000);
+   CHECK(sim.poll_times[3] - sim.poll_times[2] == 12000);
+
+   /* A reply from another server never reaches the token endpoint. */
+   fake_reset();
+   sim_reset(0);
+   sim.iss = "https://evil.example";
+   sim.answers[0] = MURMUR_RELAY_COMPLETE;
+   sim.answer_count = 1;
+   CHECK(run("tester.example.com") == MURMUR_OAUTH_FAILED);
+   CHECK(fake.completes == 0 && s_record.session[0] == '\0');
+
+   fake_reset();
+   sim_reset(0);
+   sim.error = "access_denied";
+   sim.answers[0] = MURMUR_RELAY_COMPLETE;
+   sim.answer_count = 1;
+   CHECK(run("tester.example.com") == MURMUR_OAUTH_REJECTED);
+   CHECK(fake.completes == 0);
+
+   fake_reset();
+   sim_reset(0);
+   CHECK(run("did:plc:abc") == MURMUR_OAUTH_FAILED);
+   CHECK(fake.begins == 0);
+
+   fake_reset();
+   fake.begin = MURMUR_OAUTH_UNREACHABLE;
+   sim_reset(0);
+   CHECK(run("tester.example.com") == MURMUR_OAUTH_UNREACHABLE);
+   CHECK(sim.shown == 0 && s_message[0] != '\0');
+
+   fake_reset();
+   fake.complete = MURMUR_OAUTH_REJECTED;
+   sim_reset(0);
+   sim.manual = MANUAL;
+   CHECK(run("tester.example.com") == MURMUR_OAUTH_REJECTED);
+   CHECK(s_record.session[0] == '\0' && fake.revokes == 0);
+
+   /* Granted too little: the session is revoked, not kept. */
+   fake_reset();
+   fake.granted = "atproto";
+   sim_reset(0);
+   sim.manual = MANUAL;
+   CHECK(run("tester.example.com") == MURMUR_OAUTH_REJECTED);
+   CHECK(fake.revokes == 1 && s_record.session[0] == '\0');
+
+   murmur_oauth_grant grant;
+   CHECK(murmur_oauth_flow_run(NULL, "tester.example.com", &HOOKS, &s_record, &grant,
+                               s_message, sizeof(s_message)) == MURMUR_OAUTH_FAILED);
+}
+
+/* --- through the session's worker and the screen --- */
+
+static bool
+finished(murmur_job_result *out)
+{
+   for (int i = 0; i < 500; i++) {
+      if (murmur_session_poll(out)) {
+         return true;
+      }
+      SDL_Delay(10);
+   }
+   return false;
+}
+
+static bool
+waiting(void)
+{
+   for (int i = 0; i < 500; i++) {
+      murmur_session_lock();
+      const bool shown = murmur_session_oauth_url()[0] != '\0';
+      murmur_session_unlock();
+      if (shown) {
+         return true;
+      }
+      SDL_Delay(10);
+   }
+   return false;
+}
+
+static murmur_input
+press(murmur_button button)
+{
+   murmur_input in;
+   memset(&in, 0, sizeof(in));
+   in.pressed[button] = true;
+   return in;
+}
+
+static void
+test_session(const char *root)
+{
+   printf("- oauth through the session and sign-in screen\n");
+
+   static const unsigned char SEED[64] = { 7, 1, 9 };
+   CHECK(murmur_rng_init(SEED, sizeof(SEED)));
+   murmur_test_set_user(1);
+   murmur_oauth_store_clear(1);
+   murmur_session_store_clear();
+
+   /* Without a backend there is no console OAuth at all. */
+   murmur_session_init();
+   CHECK(!murmur_session_console_oauth_available());
+   CHECK(!murmur_session_begin_console_oauth("tester.example.com"));
+   murmur_session_shutdown();
+
+   murmur_oauth_port_set(&FAKE);
+   fake_reset();
+   murmur_session_init();
+   CHECK(murmur_session_console_oauth_available());
+
+   /* B gives up, from the screen. */
+   murmur_signin form;
+   murmur_signin_init(&form);
+   murmur_job_result result;
+   CHECK(murmur_session_begin_console_oauth("tester.example.com"));
+   CHECK(waiting());
+   CHECK(strcmp(murmur_session_oauth_match(), MATCH) == 0);
+   murmur_input back = press(MURMUR_BTN_BACK);
+   CHECK(murmur_signin_update(&form, &back) == MURMUR_SIGNIN_STAY);
+   CHECK(finished(&result) && !result.ok);
+   CHECK(murmur_session_oauth_url()[0] == '\0');
+   CHECK(!murmur_oauth_store_exists(1));
+
+   /* A opens the keyboard; the code typed there signs in. An app-password
+    * session for the same account is retired. */
+   murmur_stored_session legacy;
+   memset(&legacy, 0, sizeof(legacy));
+   snprintf(legacy.did, sizeof(legacy.did), "did:plc:tester");
+   CHECK(murmur_session_store_save(&legacy));
+   CHECK(murmur_session_begin_console_oauth("tester.example.com"));
+   CHECK(waiting());
+   murmur_input confirm = press(MURMUR_BTN_CONFIRM);
+   CHECK(murmur_signin_update(&form, &confirm) == MURMUR_SIGNIN_STAY);
+   CHECK(form.entering_code);
+   murmur_session_oauth_submit_code(MANUAL);
+   CHECK(finished(&result) && result.ok && result.kind == MURMUR_JOB_OAUTH_CONSOLE);
+   CHECK(murmur_session_state() == MURMUR_AUTH_SIGNED_IN);
+   CHECK(strcmp(murmur_session_handle(), "tester.example.com") == 0);
+   CHECK(murmur_oauth_store_exists(1));
+   CHECK(!murmur_session_store_exists());
+   murmur_input nothing;
+   memset(&nothing, 0, sizeof(nothing));
+   murmur_signin_update(&form, &nothing);
+   CHECK(!form.entering_code && form.manual[0] == '\0');
+   murmur_session_shutdown();
+
+   /* The next start resumes it, and rotated tokens reach the card. */
+   fake.rotate = true;
+   murmur_session_init();
+   CHECK(murmur_session_has_saved());
+   CHECK(murmur_session_begin_resume());
+   CHECK(finished(&result) && result.ok);
+   murmur_oauth_record out;
+   CHECK(murmur_oauth_store_load(1, &out) && strcmp(out.session, "refresh-2") == 0);
+
+   CHECK(murmur_session_begin_logout());
+   CHECK(finished(&result) && result.ok && result.message[0] == '\0');
+   CHECK(fake.revokes == 1 && !murmur_oauth_store_exists(1));
+   CHECK(murmur_session_state() == MURMUR_AUTH_SIGNED_OUT);
+
+   /* An unreachable server keeps the session; a refusal ends it. */
+   fake.rotate = false;
+   out = record_for("refresh-1");
+   CHECK(murmur_oauth_store_save(1, &out));
+   fake.open = MURMUR_OAUTH_UNREACHABLE;
+   CHECK(murmur_session_begin_resume());
+   CHECK(finished(&result) && !result.ok && murmur_oauth_store_exists(1));
+   fake.open = MURMUR_OAUTH_REJECTED;
+   CHECK(murmur_session_begin_resume());
+   CHECK(finished(&result) && !result.ok && !murmur_oauth_store_exists(1));
+
+   /* Signing out clears the card even when revocation fails, and says so. */
+   fake.revoke = MURMUR_OAUTH_UNREACHABLE;
+   CHECK(murmur_oauth_store_save(1, &out));
+   CHECK(murmur_session_begin_logout());
+   CHECK(finished(&result) && result.message[0] != '\0');
+   CHECK(!murmur_oauth_store_exists(1));
+
+   /* Another user's session is not theirs to resume or revoke. */
+   CHECK(murmur_oauth_store_save(2, &out));
+   CHECK(!murmur_session_has_saved());
+   murmur_oauth_store_clear(2);
+
+   murmur_session_shutdown();
+   murmur_oauth_port_set(NULL);
+   murmur_rng_shutdown();
+   (void) root;
+}
+
+void
+murmur_test_oauth(const char *root, int *checks, int *failures)
+{
+   s_checks = checks;
+   s_failures = failures;
+
+   static const unsigned char SEED[64] = { 3, 1, 4 };
+   CHECK(murmur_rng_init(SEED, sizeof(SEED)));
+   test_strings();
+   test_scope();
+   test_relay();
+   test_store(root);
+   test_flow();
+   test_session(root);
+}

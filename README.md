@@ -114,14 +114,19 @@ to write and **Y** to send. **+** refreshes whatever you are looking at, and
 
 Murmur signs in exactly as Cobalt does:
 
-- **App password.** Type your handle and an app password. This is the route I
-  expect to work.
+- **App password (legacy).** Type your handle and an app password. This is the
+  route I expect to work.
 - **OAuth through a Wolfram OAuth node.** Leave the password empty and put the
   node's address in the service field. The console shows a pairing link and a
   code; you finish signing in on a phone or computer. **This may not work for
   Colibri yet:** Colibri's own web client asks for its own permission sets when
   it signs in, and a node session may not carry them or forward Colibri's
   AppView proxy header. I have not been able to check either.
+
+Signing in by scanning a QR code with your phone, straight to your own
+authorisation server, is built on Murmur's side but **not switched on**: it
+needs OAuth support in Wolfram and a relay on croft.click. See
+[docs/oauth.md](docs/oauth.md).
 
 The session is stored encrypted on the SD card, under a key that sits beside
 it. That protects against a stray copy of the session file, not against
