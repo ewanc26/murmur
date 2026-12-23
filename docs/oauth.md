@@ -160,6 +160,7 @@ Murmur asks for one permission for each call it makes. Colibri's permission sets
 ## Not yet known
 
 - Whether Colibri's AppView accepts these `rpc:` scopes, and whether reading messages through it needs any `space:` permission as well. Neither has been tried with a granted token.
+- How a server without Spaces support treats a `space:` scope. If it refuses the whole request, sign-in fails for those accounts, and Murmur will have to ask without it.
 - Where the relay runs. croft.click has no store that meets the needs above.
 - A short link to type instead of scanning. The authorisation URL is around 200 characters. A link shortener would have to be designed so that it cannot redirect to an arbitrary site.
 - Console clocks. DPoP proofs carry the time; Wolfram corrects it from the server's `Date` header.
