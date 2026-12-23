@@ -160,7 +160,7 @@ Murmur asks for one permission for each call it makes. Colibri's permission sets
 
 ## Not yet known
 
-- How Murmur makes requests with an OAuth session. [wolfram#411](https://github.com/ewanc26/wolfram/pull/411) (not merged or released) cannot build a `wf_agent` from one ([wolfram#412](https://github.com/ewanc26/wolfram/issues/412)), so requests go through `wf_auth_client`, one client and one thread for each session.
+- How Wolfram's console sign-in ends up. [wolfram#411](https://github.com/ewanc26/wolfram/pull/411) is not merged or released. As it stands, a `wf_agent` runs on an OAuth session through `wf_agent_set_oauth`, without logout or session-data calls, and the `wf_auth_client` behind it must outlive the agent, on one thread.
 - Whether Colibri's AppView accepts these `rpc:` scopes, and whether reading messages through it needs any `space:` permission as well. Neither has been tried with a granted token.
 - How a server without Spaces support treats a `space:` scope. If it refuses the whole request, sign-in fails for those accounts, and Murmur will have to ask without it.
 - Where the relay runs. croft.click has no store that meets the needs above.
