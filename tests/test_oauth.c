@@ -21,6 +21,7 @@
 #include <string.h>
 
 void murmur_test_set_user(uint32_t user);
+int murmur_test_user_reads(void);
 
 static int *s_checks;
 static int *s_failures;
@@ -134,6 +135,9 @@ test_scope(void)
    CHECK(!murmur_oauth_check_scope(&(READS)[8]).sign_in);
 
    CHECK(murmur_oauth_check_scope(SPACE "?authority=*").send_pds);
+   CHECK(murmur_oauth_check_scope(
+            "space?authority=*&spaceType=social.colibri.beta.channel.text")
+            .send_pds);
    CHECK(!murmur_oauth_check_scope(SPACE "?collection=social.colibri.beta.message").send_pds);
    CHECK(!murmur_oauth_check_scope(SPACE "?authority=*&skey=general").send_pds);
    CHECK(!murmur_oauth_check_scope(SPACE "?authority=*&action=read").send_pds);
@@ -652,7 +656,9 @@ test_session(const char *root)
    murmur_session_store_clear();
 
    /* Without a backend there is no console OAuth at all. */
+   const int reads = murmur_test_user_reads();
    murmur_session_init();
+   CHECK(murmur_test_user_reads() == reads); /* no backend, no nn::act */
    CHECK(!murmur_session_console_oauth_available());
    CHECK(!murmur_session_begin_console_oauth("tester.example.com"));
    murmur_session_shutdown();

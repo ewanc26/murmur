@@ -112,7 +112,7 @@ static bool
 grants_message_create(const scope_token *t)
 {
    return strcmp(t->resource, "space") == 0 &&
-          allows(t, "type", true, "social.colibri.beta.channel.text", false) &&
+          allows(t, "spaceType", true, "social.colibri.beta.channel.text", false) &&
           /* Omitted authority means "self": not the communities Murmur posts in. */
           allows(t, "authority", false, "*", false) &&
           /* A single space key would cover one channel only. */

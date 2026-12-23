@@ -125,6 +125,13 @@ murmur_log_write(murmur_log_level level, const char *file, int line,
 
 /* The Wii U user account, which a test may change to play someone else. */
 static uint32_t s_user = 0x80000001u;
+static int s_user_reads = 0;
+
+int
+murmur_test_user_reads(void)
+{
+   return s_user_reads;
+}
 
 void
 murmur_test_set_user(uint32_t user)
@@ -135,5 +142,6 @@ murmur_test_set_user(uint32_t user)
 uint32_t
 murmur_user_persistent_id(void)
 {
+   s_user_reads++;
    return s_user;
 }

@@ -505,7 +505,6 @@ murmur_session_init(void)
    memset(&g_session, 0, sizeof(g_session));
 
    resolve_ca_bundle();
-   g_session.user = murmur_user_persistent_id();
 
    g_session.lock = SDL_CreateMutex();
    g_session.wake = SDL_CreateCond();
