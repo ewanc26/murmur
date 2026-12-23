@@ -12,12 +12,43 @@ wipe(void *p, size_t n)
    while (n--) *q++ = 0;
 }
 
+void
+murmur_session_clear_password_store(void)
+{
+   if (g_session.oauth_active) {
+      murmur_stored_session saved;
+      const bool other = murmur_session_store_load(&saved) &&
+                         strcmp(saved.did, g_session.did) != 0;
+      wipe(&saved, sizeof(saved));
+      if (other) {
+         return;
+      }
+   }
+   murmur_session_store_clear();
+}
+
 /* --- what the screen shows and sends --- */
+
+void
+murmur_session_configure_oauth(void)
+{
+   const murmur_oauth_port *port = murmur_oauth_port_get();
+   g_session.oauth_ready =
+      port && port->configure(g_session.have_ca ? g_session.ca_path : NULL,
+                              murmur_rng_mbedtls, NULL) == MURMUR_OAUTH_OK;
+}
+
+/* Whether there is a backend to use, for a user account we can name. */
+static const murmur_oauth_port *
+usable_port(void)
+{
+   return g_session.oauth_ready && g_session.user != 0 ? murmur_oauth_port_get() : NULL;
+}
 
 bool
 murmur_session_console_oauth_available(void)
 {
-   if (!g_session.initialised || !g_session.thread || !murmur_oauth_port_get()) {
+   if (!g_session.initialised || !g_session.thread || !usable_port()) {
       /* Without a worker the frame loop would stall until the request expired. */
       return false;
    }
@@ -242,6 +273,8 @@ murmur_session_run_console_oauth(const murmur_job_input *in, murmur_job_result *
 #ifdef MURMUR_HAS_WOLFRAM
    ctx.relay = wf_xrpc_client_new(MURMUR_RELAY_SERVICE);
    if (ctx.relay) {
+      /* Cancel and quitting wait for the call in hand, so it has a limit. */
+      wf_xrpc_client_set_total_timeout_ms(ctx.relay, 8000);
       if (g_session.have_ca) {
          wf_xrpc_client_set_ca_bundle(ctx.relay, g_session.ca_path);
       }
@@ -277,6 +310,9 @@ murmur_session_run_console_oauth(const murmur_job_input *in, murmur_job_result *
 #endif
 
    if (st == MURMUR_OAUTH_OK) {
+      /* An earlier session this user still has would be overwritten and left
+       * live on the server: revoke it first. */
+      const bool revoked = murmur_session_forget_oauth();
       if (!murmur_oauth_store_save(g_session.user, record)) {
          /* Without a saved token the first refresh would fail part way. */
          port->revoke(record);
@@ -294,7 +330,10 @@ murmur_session_run_console_oauth(const murmur_job_input *in, murmur_job_result *
          wipe(&legacy, sizeof(legacy));
          r->ok = true;
          *state = MURMUR_AUTH_SIGNED_IN;
-         if (!grant.send_appview && !grant.send_pds) {
+         if (!revoked) {
+            murmur_session_set_message(r, "Signed in. Your earlier session was not revoked: "
+                                          "remove it in your account settings.");
+         } else if (!grant.send_appview && !grant.send_pds) {
             murmur_session_set_message(r, "Signed in. Sending was not granted, so this "
                                           "session can only read.");
          }
@@ -310,7 +349,7 @@ murmur_session_run_console_oauth(const murmur_job_input *in, murmur_job_result *
 bool
 murmur_session_resume_oauth(murmur_job_result *r, murmur_auth_state *state)
 {
-   const murmur_oauth_port *port = murmur_oauth_port_get();
+   const murmur_oauth_port *port = usable_port();
    if (!port || !murmur_oauth_store_exists(g_session.user)) {
       return false;
    }
@@ -318,8 +357,9 @@ murmur_session_resume_oauth(murmur_job_result *r, murmur_auth_state *state)
    if (!record) {
       murmur_session_set_message(r, "Out of memory.");
    } else if (!murmur_oauth_store_load(g_session.user, record)) {
-      murmur_oauth_store_clear(g_session.user);
-      murmur_session_set_message(r, "The saved session could not be read. Sign in again.");
+      /* It may be one bad read of the card, so keep it. Signing in replaces it. */
+      murmur_session_set_message(r, "The saved session could not be read. Restart Murmur, "
+                                    "or sign in again.");
    } else {
       switch (open_session(port, record)) {
          case MURMUR_OAUTH_OK:
@@ -351,7 +391,7 @@ murmur_session_forget_oauth(void)
       return true;
    }
    bool revoked = false;
-   const murmur_oauth_port *port = murmur_oauth_port_get();
+   const murmur_oauth_port *port = usable_port();
    murmur_oauth_record *record = calloc(1, sizeof(*record));
    if (port && record && murmur_oauth_store_load(g_session.user, record)) {
       revoked = port->revoke(record) == MURMUR_OAUTH_OK;

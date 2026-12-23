@@ -20,6 +20,7 @@ extern "C" {
 
 typedef enum {
    MURMUR_RELAY_PENDING = 0,
+   MURMUR_RELAY_CONSUMED,     /* already read: an earlier reply was lost */
    MURMUR_RELAY_COMPLETE,     /* `code` or `error` is set, with `iss` */
    MURMUR_RELAY_RATE_LIMITED,
    MURMUR_RELAY_UNREACHABLE,  /* including a reply that cannot be read */

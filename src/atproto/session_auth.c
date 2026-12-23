@@ -113,12 +113,16 @@ murmur_session_run_login(const murmur_job_input *in, murmur_job_result *r, murmu
       return;
    }
 
-   murmur_session_forget_oauth(); /* or the next start would resume it instead */
+   /* Or the next start would resume it instead. */
+   const bool revoked = murmur_session_forget_oauth();
    if (!murmur_session_publish()) {
       /* Signed in, but the credentials will not outlive this run. Worth saying
        * out loud rather than silently making the user retype next boot. */
       murmur_session_set_message(r, "Signed in, but the session could not be saved to the SD "
                      "card — you will need to sign in again next time.");
+   } else if (!revoked) {
+      murmur_session_set_message(r, "Signed in. Your earlier session was not revoked: remove "
+                                    "it in your account settings.");
    }
 
    *state = MURMUR_AUTH_SIGNED_IN;
@@ -237,11 +241,14 @@ murmur_session_run_oauth(const murmur_job_input *in, murmur_job_result *r, murmu
       murmur_session_set_message(r, "The OAuth node returned an unusable session.");
       return;
    }
-   murmur_session_forget_oauth();
+   const bool revoked = murmur_session_forget_oauth();
    murmur_session_publish();
    *state = MURMUR_AUTH_SIGNED_IN;
    r->ok = true;
-   snprintf(r->message, sizeof(r->message), "Signed in as %.160s", poll.handle);
+   if (!revoked) {
+      murmur_session_set_message(r, "Signed in. Your earlier session was not revoked: remove "
+                                    "it in your account settings.");
+   }
    wf_oauth_pair_poll_wipe(&poll);
 }
 
@@ -340,9 +347,8 @@ murmur_session_run_logout(murmur_job_result *r, murmur_auth_state *state)
                      (int) status);
       }
    }
+   murmur_session_clear_password_store(); /* reads oauth_active: before teardown */
    murmur_session_teardown_agent();
-
-   murmur_session_store_clear();
    murmur_colibri_cache_clear();
 
    SDL_LockMutex(g_session.lock);

@@ -166,6 +166,7 @@ test_relay(void)
 
    murmur_relay_answer a;
    CHECK(parse("{\"status\":\"pending\"}", &a) == MURMUR_RELAY_PENDING);
+   CHECK(parse("{\"status\":\"consumed\"}", &a) == MURMUR_RELAY_CONSUMED);
    CHECK(parse("{\"status\":\"complete\",\"code\":\"c\",\"iss\":\"" ISSUER "\"}", &a) ==
          MURMUR_RELAY_COMPLETE);
    CHECK(strcmp(a.code, "c") == 0 && strcmp(a.iss, ISSUER) == 0);
@@ -381,7 +382,19 @@ fake_open(const murmur_oauth_record *record, murmur_oauth_persist_fn persist,
    return fake.open;
 }
 
-static const murmur_oauth_port FAKE = { fake_begin, fake_complete, fake_revoke, fake_open };
+static int s_configured;
+
+static murmur_oauth_status
+fake_configure(const char *ca_path, murmur_oauth_rng_fn rng, void *userdata)
+{
+   (void) ca_path;
+   (void) userdata;
+   s_configured += rng != NULL;
+   return MURMUR_OAUTH_OK;
+}
+
+static const murmur_oauth_port FAKE = { fake_configure, fake_begin, fake_complete,
+                                        fake_revoke, fake_open };
 
 /* --- the flow, against a fake clock --- */
 
@@ -531,6 +544,16 @@ test_flow(void)
    CHECK(sim.poll_times[2] - sim.poll_times[1] == 12000);
    CHECK(sim.poll_times[3] - sim.poll_times[2] == 12000);
 
+   /* A lost reply is reported, and the typed code still finishes. */
+   fake_reset();
+   sim_reset(0);
+   sim.answers[0] = MURMUR_RELAY_CONSUMED;
+   sim.answer_count = 1;
+   sim.manual = MANUAL;
+   sim.manual_at = 5000;
+   CHECK(run("tester.example.com") == MURMUR_OAUTH_OK);
+   CHECK(sim.notes == 1);
+
    /* A reply from another server never reaches the token endpoint. */
    fake_reset();
    sim_reset(0);
@@ -638,6 +661,7 @@ test_session(const char *root)
    fake_reset();
    murmur_session_init();
    CHECK(murmur_session_console_oauth_available());
+   CHECK(s_configured == 1);
 
    /* B gives up, from the screen. */
    murmur_signin form;
@@ -707,15 +731,52 @@ test_session(const char *root)
    CHECK(finished(&result) && result.message[0] != '\0');
    CHECK(!murmur_oauth_store_exists(1));
 
+   /* A second sign-in revokes the session it replaces. */
+   fake_reset();
+   CHECK(murmur_oauth_store_save(1, &out));
+   CHECK(murmur_session_begin_console_oauth("tester.example.com"));
+   CHECK(waiting());
+   murmur_session_oauth_submit_code(MANUAL);
+   CHECK(finished(&result) && result.ok && fake.revokes == 1);
+
+   /* Signing out of it leaves another account's app password on the card. */
+   memset(&legacy, 0, sizeof(legacy));
+   snprintf(legacy.did, sizeof(legacy.did), "did:plc:someoneelse");
+   CHECK(murmur_session_store_save(&legacy));
+   CHECK(murmur_session_begin_logout());
+   CHECK(finished(&result) && result.ok);
+   CHECK(!murmur_oauth_store_exists(1) && murmur_session_store_exists());
+   /* Signing out of the password session then removes it. */
+   CHECK(murmur_session_begin_logout());
+   CHECK(finished(&result) && !murmur_session_store_exists());
+
+   /* A file that cannot be read is kept for another try. */
+   CHECK(murmur_oauth_store_save(1, &out));
+   char dat[512];
+   file_path(dat, sizeof(dat), root, "oauth-00000001.dat");
+   spit(dat, (const unsigned char *) "damaged", 7);
+   CHECK(murmur_session_begin_resume());
+   CHECK(finished(&result) && !result.ok && murmur_oauth_store_exists(1));
+   murmur_oauth_store_clear(1);
+
+   /* An unknown Wii U user gets no OAuth session. */
+   murmur_session_shutdown();
+   murmur_test_set_user(0);
+   murmur_session_init();
+   CHECK(!murmur_session_console_oauth_available());
+   murmur_session_shutdown();
+   murmur_test_set_user(1);
+   murmur_session_init();
+
    /* Another user's session is not theirs to resume or revoke. */
    CHECK(murmur_oauth_store_save(2, &out));
    CHECK(!murmur_session_has_saved());
    murmur_oauth_store_clear(2);
+   murmur_session_store_clear();
 
    murmur_session_shutdown();
    murmur_oauth_port_set(NULL);
    murmur_rng_shutdown();
-   (void) root;
 }
 
 void

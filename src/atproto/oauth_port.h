@@ -22,7 +22,7 @@ extern "C" {
 
 #define MURMUR_OAUTH_AUTH_URL_MAX  512
 #define MURMUR_OAUTH_STATE_MAX     129
-#define MURMUR_OAUTH_ISSUER_MAX    256
+#define MURMUR_OAUTH_ISSUER_MAX    256 /* with the NUL */
 #define MURMUR_OAUTH_PENDING_MAX  4096
 #define MURMUR_OAUTH_SCOPE_MAX    2048
 #define MURMUR_OAUTH_BLOB_MAX     8192
@@ -66,7 +66,17 @@ typedef bool (*murmur_oauth_persist_fn)(const murmur_oauth_record *record,
 
 struct wf_agent;
 
+/* mbedTLS's RNG callback shape, which is Wolfram's wf_tls_rng_fn. */
+typedef int (*murmur_oauth_rng_fn)(void *userdata, unsigned char *output, size_t len);
+
 typedef struct {
+   /*
+    * Called once, before any other function here. Every connection the backend
+    * makes must verify against `ca_path` and draw handshake randomness from
+    * `rng`: the console's own sources are not usable (util/rng.h).
+    */
+   murmur_oauth_status (*configure)(const char *ca_path, murmur_oauth_rng_fn rng,
+                                    void *rng_userdata);
    /* Resolve `handle`, push the authorisation request and describe it. */
    murmur_oauth_status (*begin)(const char *handle, const char *client_id,
                                 const char *redirect_uri, const char *scope,

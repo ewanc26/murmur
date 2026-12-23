@@ -43,6 +43,8 @@ murmur_relay_parse(const char *json, size_t len, murmur_relay_answer *out)
 
    if (cJSON_IsString(status) && strcmp(status->valuestring, "pending") == 0) {
       result = MURMUR_RELAY_PENDING;
+   } else if (cJSON_IsString(status) && strcmp(status->valuestring, "consumed") == 0) {
+      result = MURMUR_RELAY_CONSUMED;
    } else if (cJSON_IsString(status) && strcmp(status->valuestring, "complete") == 0 &&
               take(root, "code", out->code, sizeof(out->code)) &&
               take(root, "iss", out->iss, sizeof(out->iss)) &&
