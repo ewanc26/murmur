@@ -56,6 +56,7 @@ The specification limits sessions and refresh tokens of untrusted public clients
   - **Send to my console**: deposits at the relay.
   - **Type it myself**: sends nothing and shows the manual string.
   - **Cancel**: sends nothing.
+- After sending, the page still offers the manual string, in case the console never receives the reply.
 - An `error` redirect (such as `access_denied`) is deposited the same way, so the console stops waiting.
 
 ### Match code
@@ -97,7 +98,8 @@ Called by the callback page. Body: `{"state", "iss", "code"}`, or `{"state", "is
 
 Called by the console. Body: `{"state"}`. Answers one of:
 
-- `{"status": "pending"}`: nothing to give. Unknown, expired and already read look the same.
+- `{"status": "pending"}`: nothing to give. Unknown and expired look the same.
+- `{"status": "consumed"}`: the entry has been read. The console asking again means its first reply was lost, so it says so and offers the typed code.
 - `{"status": "complete", "iss", "code"}` or `{"status": "complete", "iss", "error"}`: the entry is deleted in the same atomic operation that reads it.
 
 The console polls every 3 seconds, doubles the wait after a `429` up to 30 seconds, and gives up after 5 minutes or when the authorisation request expires, whichever is sooner.
@@ -106,7 +108,7 @@ The console polls every 3 seconds, doubles the wait after a `429` up to 30 secon
 
 - Storage must offer an atomic put-if-absent and an atomic read-and-delete with expiry (for example Redis `SET NX EX` and `GETDEL`, or a Durable Object). Memory in a serverless function and eventually consistent key-value stores do not qualify.
 - Key entries by SHA-384(`state`). Entries live 5 minutes. After a read, keep an empty marker until then, so the `state` cannot be used twice.
-- Sizes: `state` 16 to 128 characters, `code` up to 512, `iss` up to 256 and `https` only, `error` up to 64, body up to 2 KiB.
+- Sizes: `state` 16 to 128 characters, `code` up to 512, `iss` up to 255 and `https` only, `error` up to 64, body up to 2 KiB.
 - Limits: 10 deposits a minute for each IP address; 40 reads a minute for each IP address and for each `state`; 10,000 live entries in total, after which deposits are refused. Answer `429` with `Retry-After`.
 - **Never log** request or response bodies, `state`, `code` or query strings, and do not send them to error reporting.
 
@@ -128,6 +130,8 @@ Ask the authorisation server to revoke, then delete the local file, whatever the
 ### App passwords
 
 App-password sign-in stays, marked **legacy**. Nobody is signed out by this change. The OAuth node route is unchanged.
+
+The app-password session is one for the whole console. Signing in with OAuth removes it only when it is the same account, and signing out of OAuth leaves another account's alone. So when an OAuth grant expires, a later start can resume that other account. Murmur says who is signed in.
 
 ## Scopes
 
