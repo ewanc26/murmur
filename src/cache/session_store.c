@@ -1,4 +1,5 @@
 #include "cache/session_store.h"
+#include "cache/session_store_internal.h"
 #include "util/log.h"
 #include "util/paths.h"
 #include "util/rng.h"
@@ -38,8 +39,8 @@
  * memset on a buffer that is dead afterwards is exactly the store a compiler is
  * entitled to delete. Going through a volatile pointer keeps it.
  */
-static void
-wipe(void *p, size_t n)
+void
+murmur_store_wipe(void *p, size_t n)
 {
    volatile unsigned char *q = (volatile unsigned char *) p;
    while (n--) {
@@ -77,8 +78,8 @@ get_u32(const unsigned char *p)
 }
 
 /* FNV-1a. Not a MAC — it catches truncation and bit rot, nothing adversarial. */
-static uint32_t
-checksum(const unsigned char *data, size_t len)
+uint32_t
+murmur_store_checksum(const unsigned char *data, size_t len)
 {
    uint32_t h = 2166136261u;
    for (size_t i = 0; i < len; i++) {
@@ -114,8 +115,8 @@ data_file(char *out, size_t out_size, const char *name)
  * murmur_rng_bytes() fails rather than substituting anything weaker, so a
  * console with no provisioned seed does not get a quietly guessable key file.
  */
-static bool
-random_bytes(unsigned char *out, size_t len, const char *purpose)
+bool
+murmur_store_random(unsigned char *out, size_t len, const char *purpose)
 {
    if (!murmur_rng_bytes(out, len)) {
       MURMUR_LOGE("session store: no randomness available for %s — an entropy "
@@ -127,15 +128,9 @@ random_bytes(unsigned char *out, size_t len, const char *purpose)
 
 /* --- device key --- */
 
-/* Load the per-installation key, creating it on first use. */
-static bool
-device_key(unsigned char key[DEVICE_KEY_SIZE])
+bool
+murmur_store_key(const char *path, unsigned char key[DEVICE_KEY_SIZE], bool create)
 {
-   char path[MURMUR_PATH_MAX];
-   if (!data_file(path, sizeof(path), DEVICE_KEY_FILE)) {
-      return false;
-   }
-
    FILE *f = fopen(path, "rb");
    if (f) {
       size_t read = fread(key, 1, DEVICE_KEY_SIZE, f);
@@ -148,17 +143,21 @@ device_key(unsigned char key[DEVICE_KEY_SIZE])
       }
       MURMUR_LOGW("session store: %s is not %d bytes — regenerating", path,
                   DEVICE_KEY_SIZE);
-      wipe(key, DEVICE_KEY_SIZE);
+      murmur_store_wipe(key, DEVICE_KEY_SIZE);
    }
 
-   if (!random_bytes(key, DEVICE_KEY_SIZE, "murmur.device.key")) {
+   if (!create) {
+      return false;
+   }
+
+   if (!murmur_store_random(key, DEVICE_KEY_SIZE, "murmur.device.key")) {
       return false;
    }
 
    f = fopen(path, "wb");
    if (!f) {
       MURMUR_LOGE("session store: cannot create %s", path);
-      wipe(key, DEVICE_KEY_SIZE);
+      murmur_store_wipe(key, DEVICE_KEY_SIZE);
       return false;
    }
 
@@ -170,12 +169,21 @@ device_key(unsigned char key[DEVICE_KEY_SIZE])
    if (!written) {
       MURMUR_LOGE("session store: failed to write %s", path);
       remove(path);
-      wipe(key, DEVICE_KEY_SIZE);
+      murmur_store_wipe(key, DEVICE_KEY_SIZE);
       return false;
    }
 
    MURMUR_LOGI("session store: generated a new device key");
    return true;
+}
+
+/* Load the per-installation key, creating it on first use. */
+static bool
+device_key(unsigned char key[DEVICE_KEY_SIZE])
+{
+   char path[MURMUR_PATH_MAX];
+   return data_file(path, sizeof(path), DEVICE_KEY_FILE) &&
+          murmur_store_key(path, key, true);
 }
 
 /* --- payload codec --- */
@@ -237,7 +245,7 @@ encode_payload(const murmur_stored_session *s, unsigned char *buf, size_t cap,
    if (len + 4 > cap) {
       return false;
    }
-   put_u32(buf + len, checksum(buf, len));
+   put_u32(buf + len, murmur_store_checksum(buf, len));
    len += 4;
 
    *out_len = len;
@@ -252,7 +260,7 @@ decode_payload(const unsigned char *buf, size_t len, murmur_stored_session *out)
    }
 
    size_t body = len - 4;
-   if (get_u32(buf + body) != checksum(buf, body)) {
+   if (get_u32(buf + body) != murmur_store_checksum(buf, body)) {
       return false;
    }
 
@@ -266,8 +274,8 @@ decode_payload(const unsigned char *buf, size_t len, murmur_stored_session *out)
 }
 
 /* CTR is its own inverse, so one routine serves save and load. */
-static bool
-crypt_in_place(const unsigned char key[DEVICE_KEY_SIZE],
+bool
+murmur_store_crypt(const unsigned char key[DEVICE_KEY_SIZE],
                const unsigned char nonce[NONCE_SIZE],
                unsigned char *data, size_t len)
 {
@@ -286,8 +294,8 @@ crypt_in_place(const unsigned char key[DEVICE_KEY_SIZE],
    }
    mbedtls_aes_free(&aes);
 
-   wipe(counter, sizeof(counter));
-   wipe(stream, sizeof(stream));
+   murmur_store_wipe(counter, sizeof(counter));
+   murmur_store_wipe(stream, sizeof(stream));
 
    if (rc != 0) {
       MURMUR_LOGE("session store: AES-CTR failed (-0x%04x)", (unsigned) -rc);
@@ -330,12 +338,12 @@ murmur_session_store_save(const murmur_stored_session *session)
    memcpy(header, FILE_MAGIC, FILE_MAGIC_LEN);
    header[FILE_MAGIC_LEN] = FILE_VERSION;
 
-   ok = random_bytes(header + FILE_MAGIC_LEN + 8, NONCE_SIZE, "murmur.session.nonce");
+   ok = murmur_store_random(header + FILE_MAGIC_LEN + 8, NONCE_SIZE, "murmur.session.nonce");
    if (!ok) {
       goto done;
    }
 
-   ok = crypt_in_place(key, header + FILE_MAGIC_LEN + 8, payload, payload_len);
+   ok = murmur_store_crypt(key, header + FILE_MAGIC_LEN + 8, payload, payload_len);
    if (!ok) {
       goto done;
    }
@@ -374,8 +382,8 @@ murmur_session_store_save(const murmur_stored_session *session)
    MURMUR_LOGI("session store: saved credentials for %s", session->handle);
 
 done:
-   wipe(key, sizeof(key));
-   wipe(payload, sizeof(payload));
+   murmur_store_wipe(key, sizeof(key));
+   murmur_store_wipe(payload, sizeof(payload));
    return ok;
 }
 
@@ -435,8 +443,8 @@ murmur_session_store_load(murmur_stored_session *out)
       goto done;
    }
 
-   ok = crypt_in_place(key, header + FILE_MAGIC_LEN + 8, payload, payload_len);
-   wipe(key, sizeof(key));
+   ok = murmur_store_crypt(key, header + FILE_MAGIC_LEN + 8, payload, payload_len);
+   murmur_store_wipe(key, sizeof(key));
    if (!ok) {
       goto done;
    }
@@ -455,7 +463,7 @@ murmur_session_store_load(murmur_stored_session *out)
    MURMUR_LOGI("session store: loaded credentials for %s", out->handle);
 
 done:
-   wipe(payload, sizeof(payload));
+   murmur_store_wipe(payload, sizeof(payload));
    return ok;
 }
 
@@ -480,8 +488,8 @@ murmur_session_store_exists(void)
  * filesystem an unlink alone leaves the ciphertext sitting in the clusters, so
  * a "sign out" that only removed the directory entry would not be one.
  */
-static bool
-shred(const char *path)
+bool
+murmur_store_shred(const char *path)
 {
    FILE *f = fopen(path, "r+b");
    if (!f) {
@@ -527,8 +535,8 @@ murmur_session_store_clear(void)
    }
 
    /* Order matters only for the log message; both are gone either way. */
-   bool ok = shred(session_path);
-   ok = shred(key_path) && ok;
+   bool ok = murmur_store_shred(session_path);
+   ok = murmur_store_shred(key_path) && ok;
 
    MURMUR_LOGI("session store: cleared (%s)", ok ? "ok" : "with errors");
    return ok;
