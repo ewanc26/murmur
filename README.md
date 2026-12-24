@@ -134,6 +134,10 @@ Removing those marks also brings back an older sign-in that you have since
 replaced or signed out of, if it is still on the card. Leave
 `legacy-signin-over` where it is.
 
+If signing **in** says a sign-in could not be erased, turn the console off and
+delete only `oauth.dat`, `oauth.tmp` and `oauth.key` from your folder, so that
+the sign-in you just made is kept.
+
 If signing out says a sign-in could not be erased, turn the console off and
 delete `session.dat`, `session.dat.tmp`, `device.key`, `oauth.dat`, `oauth.tmp` and
 `oauth.key` from `sd:/wiiu/apps/murmur/users/<n>/`, where `<n>` is the number on the Profile row in

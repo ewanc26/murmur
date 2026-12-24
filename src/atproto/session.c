@@ -183,6 +183,25 @@ murmur_session_has_saved(void)
 /* --- the jobs themselves --- */
 
 void
+murmur_session_say_signed_in(murmur_job_result *r, bool saved, bool erased,
+                             bool revoked)
+{
+   if (!saved) {
+      /* Worth saying out loud rather than silently making the user retype
+       * next boot. */
+      murmur_session_set_message(r, "Signed in, but the session could not be saved to the SD "
+                                    "card: you will need to sign in again next time.%s%s",
+                                 erased ? "" : " ", erased ? "" : MURMUR_NOT_ERASED);
+   } else if (!erased) {
+      murmur_session_set_message(r, "Signed in. %s%s", MURMUR_NOT_ERASED,
+                                 revoked ? "" : " Earlier session not revoked: see account settings.");
+   } else if (!revoked) {
+      murmur_session_set_message(r, "Signed in. Your earlier session was not revoked: remove "
+                                    "it in your account settings.");
+   }
+}
+
+void
 murmur_session_set_message(murmur_job_result *r, const char *fmt, ...)
 {
    va_list ap;
@@ -369,8 +388,8 @@ run_job_kind(murmur_job_kind kind, const murmur_job_input *in, murmur_auth_state
       bool erased = true;
       const bool revoked = murmur_session_forget_oauth(&erased);
       if (!revoked) {
-         murmur_session_set_message(&r, "Signed out here. The server did not confirm it: "
-                                        "remove Murmur in your account settings.%s%s",
+         murmur_session_set_message(&r, "Signed out. The server did not confirm: "
+                                        "remove Murmur in account settings.%s%s",
                                     erased ? "" : " ", erased ? "" : MURMUR_NOT_ERASED);
       } else if (!erased) {
          murmur_session_set_message(&r, "Signed out here. %s", MURMUR_NOT_ERASED);

@@ -21,10 +21,10 @@ say_left(murmur_job_result *r, murmur_sign_out_result signed_out)
    const char *left = NULL;
    switch (signed_out) {
       case MURMUR_SIGN_OUT_LEGACY_HELD:
-         left = "An older sign-in on the card was left: its owner could not be checked.";
+         left = "An older sign-in was left on the card, unchecked.";
          break;
       case MURMUR_SIGN_OUT_LEGACY_UNSAFE:
-         left = "An older sign-in on the card could not be locked and may come back: see the README.";
+         left = "An older sign-in on the card may come back.";
          break;
       case MURMUR_SIGN_OUT_FAILED:
          left = MURMUR_NOT_ERASED;
@@ -349,11 +349,13 @@ murmur_session_run_console_oauth(const murmur_job_input *in, murmur_job_result *
    if (st == MURMUR_OAUTH_OK) {
       /* An earlier session this user still has would be overwritten and left
        * live on the server: revoke it first. */
-      const bool revoked = murmur_session_forget_oauth(NULL); /* overwritten below */
+      bool erased = true;
+      const bool revoked = murmur_session_forget_oauth(&erased);
       if (!murmur_oauth_store_save(record)) {
          /* Without a saved token the first refresh would fail part way. */
          port->revoke(record);
-         murmur_session_set_message(r, "The session could not be saved to the SD card.");
+         murmur_session_set_message(r, "The session could not be saved to the SD card.%s%s",
+                                    erased ? "" : " ", erased ? "" : MURMUR_NOT_ERASED);
       } else if (murmur_userdata_supersede_legacy(), /* the record is kept */
                  open_session(port, record) != MURMUR_OAUTH_OK) {
          murmur_session_set_message(r, "Signed in, but the session could not be started. "
@@ -425,8 +427,9 @@ murmur_session_resume_oauth(murmur_job_result *r, murmur_auth_state *state)
 bool
 murmur_session_forget_oauth(bool *erased)
 {
+   const bool found = murmur_oauth_store_exists();
    bool revoked = true;
-   if (murmur_oauth_store_exists()) {
+   if (found) {
       revoked = false;
       const murmur_oauth_port *port = usable_port();
       murmur_oauth_record *record = calloc(1, sizeof(*record));
@@ -443,6 +446,9 @@ murmur_session_forget_oauth(bool *erased)
    const bool cleared = murmur_oauth_store_clear();
    if (erased) {
       *erased = cleared;
+   }
+   if (!found && !cleared) {
+      revoked = false; /* something is there, and the server was not told */
    }
    return revoked;
 }

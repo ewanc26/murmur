@@ -278,7 +278,9 @@ murmur_oauth_store_clear(void)
    bool ok = true;
    for (file_kind kind = FILE_STATE; kind <= FILE_KEY; kind++) {
       char path[MURMUR_PATH_MAX];
-      ok = path_for(path, sizeof(path), kind) && murmur_store_shred(path) && ok;
+      const bool gone = path_for(path, sizeof(path), kind) && murmur_store_shred(path);
+      /* A key left alone signs nobody in. */
+      ok = (gone || kind == FILE_KEY) && ok;
    }
    return ok;
 }
