@@ -386,8 +386,12 @@ murmur_session_run_send(const murmur_job_input *in, murmur_job_result *r,
        * InvalidRequest whose message names com.atproto.space.*; that is the
        * same wrong-host case as the named errors (Colibri's isSpaceMethodUnserved). */
       if (murmur_colibri_send_retry(name, message, resp.status)) {
-         MURMUR_LOGW("colibri: send went to the wrong host (%s), retrying",
-                     name[0] ? name : "unserved Spaces methods");
+         if (wf_colibri_space_unserved(name, message)) {
+            MURMUR_LOGW("colibri: Spaces writes unserved, retrying on the other host");
+         } else {
+            MURMUR_LOGW("colibri: send went to the wrong host (%s, HTTP %ld), retrying",
+                        name[0] ? name : "no error name", resp.status);
+         }
          wf_response_free(&resp);
          refresh_host_mode();
          bool next = wf_colibri_write_via_pds(g_session.host_mode);
