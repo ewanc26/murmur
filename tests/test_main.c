@@ -19,6 +19,7 @@
 #include "atproto/session.h"
 #include "cache/colibri_cache.h"
 #include "cache/session_store.h"
+#include "cache/session_store_internal.h"
 #include "input/input.h"
 #include "ui/imagecache.h"
 #include "ui/imageview.h"
@@ -2247,6 +2248,23 @@ test_userdata(const char *root)
    CHECK(murmur_userdata_init(TEST_USER) == MURMUR_USERDATA_READY);
 }
 
+/* The OAuth store names its key files after the console's user ID. */
+static void
+test_key_path_is_not_logged(const char *root)
+{
+   s_current = "a key file's path is not logged";
+   char path[512];
+   snprintf(path, sizeof(path), "%s/oauth-8000abcd.key", root);
+   put_file(root, "oauth-8000abcd.key", "short");
+   unsigned char key[32];
+   murmur_test_log_capture_start();
+   CHECK(!murmur_store_key(path, key, false));
+   const char *log = murmur_test_log_capture_stop();
+   CHECK(strstr(log, "is not 32 bytes") != NULL);
+   CHECK(strstr(log, "8000abcd") == NULL);
+   remove(path);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -2304,6 +2322,7 @@ main(int argc, char **argv)
    test_colibri_cache();
    test_memreport();
    test_userdata(root);
+   test_key_path_is_not_logged(root);
    murmur_test_oauth(root, &s_checks, &s_failures);
 
    printf("\n%d checks, %d failures\n", s_checks, s_failures);
