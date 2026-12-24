@@ -536,6 +536,7 @@ murmur_userdata_supersede_legacy(void)
          if (!refuse_mine()) {
             MURMUR_LOGW("userdata: the replaced older sign-in could not be marked");
          }
+         murmur_userdata_refresh_held();
          return;
       }
    }
