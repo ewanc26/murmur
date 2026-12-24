@@ -880,13 +880,11 @@ test_session(const char *root)
       murmur_job_result said;
       memset(&said, 0, sizeof(said));
       murmur_session_say_signed_in(&said, saved, erased, revoked);
-      CHECK((strstr(said.message, "could not be saved") != NULL) == !saved);
+      CHECK((strstr(said.message, "not saved to the SD card") != NULL) == !saved);
       CHECK((strstr(said.message, "could not be erased") != NULL) == !erased);
       CHECK((said.message[0] == '\0') == (saved && erased && revoked));
       CHECK(strlen(said.message) < sizeof(said.message) - 1);
-      if (saved && !revoked) {
-         CHECK(strstr(said.message, "not revoked") != NULL);
-      }
+      CHECK((strstr(said.message, "not revoked") != NULL) == !revoked);
    }
    murmur_test_set_root(root);
    CHECK(murmur_userdata_init(1) == MURMUR_USERDATA_READY);
