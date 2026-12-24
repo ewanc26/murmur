@@ -1,4 +1,5 @@
 #include "atproto/session_internal.h"
+#include "util/userdata.h"
 #include "cache/oauth_store.h"
 #include "util/threadprio.h"
 
@@ -350,7 +351,7 @@ murmur_session_publish(void)
  * caller, under the lock.
  */
 static murmur_job_result
-run_job(murmur_job_kind kind, const murmur_job_input *in, murmur_auth_state *state)
+run_job_kind(murmur_job_kind kind, const murmur_job_input *in, murmur_auth_state *state)
 {
    murmur_job_result r;
    memset(&r, 0, sizeof(r));
@@ -396,6 +397,21 @@ run_job(murmur_job_kind kind, const murmur_job_input *in, murmur_auth_state *sta
                    "alongside Murmur — see the README.");
 #endif
 
+   return r;
+}
+
+/* Only a sign-in that is being kept replaces an older one still waiting. */
+static murmur_job_result
+run_job(murmur_job_kind kind, const murmur_job_input *in, murmur_auth_state *state)
+{
+   const murmur_job_result r = run_job_kind(kind, in, state);
+   if (r.ok && *state == MURMUR_AUTH_SIGNED_IN &&
+       (kind == MURMUR_JOB_LOGIN ||
+        kind == MURMUR_JOB_OAUTH ||
+        kind == MURMUR_JOB_RESUME ||
+        kind == MURMUR_JOB_OAUTH_CONSOLE)) {
+      murmur_userdata_supersede_legacy();
+   }
    return r;
 }
 

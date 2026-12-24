@@ -130,6 +130,15 @@ Murmur as the user the sign-in belongs to. To discard it instead, delete
 `session.dat`, `session.dat.tmp` and `device.key` from
 `sd:/wiiu/apps/murmur/`.
 
+Removing those marks also brings back an older sign-in that you have since
+replaced or signed out of, if it is still on the card. Leave
+`legacy-signin-over` where it is.
+
+If signing out says a sign-in could not be erased, turn the console off and
+delete `session.dat`, `session.dat.tmp` and `device.key` from
+`sd:/wiiu/apps/murmur/users/<n>/`, where `<n>` is the number on the Profile row in
+Diagnostics, and from `sd:/wiiu/apps/murmur/` if they are there.
+
 A sign-in that an earlier version writes after the take-over, for example after
 going back to it, is not moved or wiped by later versions. Delete those files by
 hand if you no longer want them.
