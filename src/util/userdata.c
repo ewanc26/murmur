@@ -653,7 +653,8 @@ void
 murmur_userdata_refresh_held(void)
 {
    s_held = false;
-   if (done_state() == 1 || !signin_waiting()) {
+   /* Marked since, finished, or gone: it can no longer come back. */
+   if (done_state() == 1 || !signin_waiting() || refused()) {
       s_may_return = false;
    }
    if (s_state != MURMUR_USERDATA_READY || done_state() == 1 || !legacy_present()) {
