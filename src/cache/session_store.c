@@ -382,7 +382,6 @@ murmur_session_store_save(const murmur_stored_session *session)
       goto done;
    }
 
-   murmur_userdata_supersede_legacy();
    MURMUR_LOGI("session store: saved credentials for %s", session->handle);
 
 done:
@@ -566,12 +565,16 @@ murmur_session_store_clear(void)
 static bool
 wipe_older(void)
 {
-   static const char *const NAMES[] = { SESSION_FILE, SESSION_FILE ".tmp",
-                                        DEVICE_KEY_FILE };
+   /* The key first: without it, what a power cut leaves cannot be read. */
+   static const char *const NAMES[] = { DEVICE_KEY_FILE, SESSION_FILE,
+                                        SESSION_FILE ".tmp" };
    char path[MURMUR_PATH_MAX];
    bool ok = true;
    for (size_t i = 0; i < sizeof(NAMES) / sizeof(NAMES[0]); i++) {
       ok = murmur_data_path(path, sizeof(path), NAMES[i]) && murmur_store_shred(path) && ok;
+   }
+   if (ok) {
+      murmur_userdata_close_legacy_signin();
    }
    return ok;
 }

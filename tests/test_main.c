@@ -2378,6 +2378,7 @@ test_userdata_automatic_failure_leaves_older(const char *root)
    murmur_userdata_set_rename_for_test(refusing_rename);
    CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
    sign_in("fresh.test");
+   murmur_userdata_supersede_legacy(); /* as a successful sign-in does */
    CHECK(murmur_session_store_clear());
    CHECK(have_file(dir, "session.dat"));
    CHECK(have_file(dir, "users/0/device.key"));
@@ -2505,6 +2506,67 @@ test_userdata_signout_older_only(const char *root)
 }
 
 static void
+half_moved(const char *root, const char *name, char *dir, size_t dir_size)
+{
+   fresh_userdata_root(root, name, dir, dir_size);
+   make_older_signin(dir, "older.test");
+   s_refuse_name = "session.dat";
+   murmur_userdata_set_rename_for_test(refusing_rename);
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+}
+
+static void
+test_userdata_takeover_ends(const char *root)
+{
+   s_current = ("per-user storage: the sign-in take-over happens once");
+   char dir[512];
+   char path[1024];
+
+   /* A sign-in that failed, and was cleared, replaces nothing. */
+   half_moved(root, "failed-signin", dir, sizeof(dir));
+   sign_in("rejected.test");
+   CHECK(murmur_session_store_clear());
+   murmur_userdata_set_rename_for_test(NULL);
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(signed_in_as("older.test"));
+
+   /* One still saved at the next start does, even if nothing said so. */
+   half_moved(root, "found-signin", dir, sizeof(dir));
+   sign_in("fresh.test");
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(murmur_session_store_clear());
+   murmur_userdata_set_rename_for_test(NULL);
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(!murmur_session_store_exists());
+   CHECK(have_file(dir, "session.dat"));
+
+   /* Wiped by its owner: what an older build writes later is not theirs. */
+   half_moved(root, "after-wipe", dir, sizeof(dir));
+   CHECK(murmur_session_store_sign_out() == MURMUR_SIGN_OUT_DONE);
+   murmur_userdata_set_rename_for_test(NULL);
+   put_file(dir, "session.dat", "another user's, from an older build");
+   put_file(dir, "device.key", "their key");
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(!murmur_userdata_legacy_held());
+   CHECK(murmur_session_store_sign_out() == MURMUR_SIGN_OUT_DONE);
+   CHECK(older_intact(dir));
+
+   /* Whether it finished cannot be read at start-up: held, and said. */
+   fresh_userdata_root(root, "nodone-start", dir, sizeof(dir));
+   make_older_signin(dir, "older.test");
+   s_refuse_name = "device.key";
+   murmur_userdata_set_rename_for_test(refusing_rename);
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   murmur_userdata_set_rename_for_test(NULL);
+   snprintf(path, sizeof(path), "%s/users/legacy-done", dir);
+   CHECK(symlink("legacy-done", path) == 0);
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(murmur_userdata_legacy_held());
+   CHECK(!murmur_session_store_exists());
+   CHECK(remove(path) == 0);
+}
+
+static void
 test_userdata(const char *root)
 {
    test_userdata_users_are_separate(root);
@@ -2517,6 +2579,7 @@ test_userdata(const char *root)
    test_userdata_unverified_signin(root);
    test_userdata_automatic_failure_leaves_older(root);
    test_userdata_signout_cannot_resurrect(root);
+   test_userdata_takeover_ends(root);
    test_userdata_signout_older_only(root);
 
    /* Back to the directory and user the other tests use. */

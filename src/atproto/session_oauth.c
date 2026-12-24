@@ -348,7 +348,8 @@ murmur_session_run_console_oauth(const murmur_job_input *in, murmur_job_result *
          /* Without a saved token the first refresh would fail part way. */
          port->revoke(record);
          murmur_session_set_message(r, "The session could not be saved to the SD card.");
-      } else if (open_session(port, record) != MURMUR_OAUTH_OK) {
+      } else if (murmur_userdata_supersede_legacy(), /* the record is kept */
+                 open_session(port, record) != MURMUR_OAUTH_OK) {
          murmur_session_set_message(r, "Signed in, but the session could not be started. "
                                        "Restart Murmur to try again.");
       } else {
@@ -359,7 +360,6 @@ murmur_session_run_console_oauth(const murmur_job_input *in, murmur_job_result *
             murmur_session_store_clear();
          }
          wipe(&legacy, sizeof(legacy));
-         murmur_userdata_supersede_legacy();
          r->ok = true;
          *state = MURMUR_AUTH_SIGNED_IN;
          if (!revoked) {
