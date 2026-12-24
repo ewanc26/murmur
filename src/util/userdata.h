@@ -63,7 +63,8 @@ bool murmur_user_path(char *out, size_t out_size, const char *rel);
  * The older sign-in still in the data directory is wiped only when the claim,
  * read at that moment, names this user. If the claim cannot be read or written
  * the sign-in is left where it is, marked so it is not adopted automatically,
- * and only removing the marks by hand brings it back.
+ * and only removing the marks by hand brings it back. The claim also records
+ * what the session files held: one written since is never adopted or wiped.
  */
 typedef enum {
    MURMUR_LEGACY_LEAVE = 0, /* none there, or it is someone else's */
@@ -86,6 +87,10 @@ void murmur_userdata_supersede_legacy(void);
  * could not be verified. Cheap: worked out at start-up and after sign-out. */
 bool murmur_userdata_legacy_held(void);
 void murmur_userdata_refresh_held(void);
+
+/* An older sign-in this user has replaced could not be marked as such, so it
+ * may be adopted again if theirs is later cleared. */
+bool murmur_userdata_legacy_may_return(void);
 
 /* This user's device.key is the only one that opens an older session still
  * waiting to move, so clearing this user's sign-in must keep it. */
