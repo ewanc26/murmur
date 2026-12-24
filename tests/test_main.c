@@ -2095,6 +2095,18 @@ test_userdata_interrupted_adoption(const char *root)
    CHECK(!murmur_userdata_adoption_pending());
    CHECK(signed_in_as("older.test"));
 
+   /* A key made by a sign-in that never saved does not strand the older one. */
+   fresh_userdata_root(root, "strandedkey", dir, sizeof(dir));
+   make_older_signin(dir, "older.test");
+   s_refuse_name = "device.key";
+   murmur_userdata_set_rename_for_test(refusing_rename);
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   put_file(dir, "users/0/device.key", "a key that sealed nothing");
+   murmur_userdata_set_rename_for_test(NULL);
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(!murmur_userdata_adoption_pending());
+   CHECK(signed_in_as("older.test"));
+
    /* Power lost between the two moves: the key is in, the session is not. */
    fresh_userdata_root(root, "halfway", dir, sizeof(dir));
    make_older_signin(dir, "older.test");
