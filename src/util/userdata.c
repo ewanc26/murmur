@@ -152,6 +152,16 @@ has_personal_files(int profile)
          return true;
       }
    }
+   /* An OAuth session is not adopted from an older build, but a folder holding
+    * one is still somebody's. */
+   static const char *const OAUTH_FILES[] = { "oauth.dat", "oauth.tmp",
+                                              "oauth.key" };
+   for (size_t i = 0; i < sizeof(OAUTH_FILES) / sizeof(OAUTH_FILES[0]); i++) {
+      if (profile_path(path, sizeof(path), profile, OAUTH_FILES[i]) &&
+          exists(path)) {
+         return true;
+      }
+   }
    return false;
 }
 
@@ -319,7 +329,8 @@ signin_waiting(void)
 static bool
 has_own_signin(void)
 {
-   static const char *const NAMES[] = { SESSION_FILE };
+   /* Not oauth.tmp: a first save that was cut short leaves only that. */
+   static const char *const NAMES[] = { SESSION_FILE, "oauth.dat" };
    char path[MURMUR_PATH_MAX];
    for (size_t i = 0; i < sizeof(NAMES) / sizeof(NAMES[0]); i++) {
       if (profile_path(path, sizeof(path), s_profile, NAMES[i]) &&

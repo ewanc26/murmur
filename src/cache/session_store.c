@@ -96,7 +96,10 @@ static bool
 data_file(char *out, size_t out_size, const char *name)
 {
    if (!murmur_user_path(out, out_size, name)) {
-      MURMUR_LOGW("session store: no per-user storage for %s", name);
+      /* With no user or folder, start-up has said so once already. */
+      if (murmur_userdata_status() == MURMUR_USERDATA_READY) {
+         MURMUR_LOGW("session store: no per-user storage for %s", name);
+      }
       return false;
    }
    return true;

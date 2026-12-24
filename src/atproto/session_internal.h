@@ -132,7 +132,9 @@ void murmur_session_run_console_oauth(const murmur_job_input *in, murmur_job_res
 bool murmur_session_resume_oauth(murmur_job_result *r, murmur_auth_state *state);
 /* Revoke and remove this user's OAuth session. False when the server did not
  * confirm the revocation; the card is cleared either way. */
-bool murmur_session_forget_oauth(void);
+bool murmur_session_forget_oauth(bool *erased);
+#define MURMUR_NOT_ERASED \
+   "A saved sign-in could not be erased from the SD card and may come back: see the README."
 /* Give the backend the TLS settings; called once, from init. */
 void murmur_session_configure_oauth(void);
 /* Sign-out's half for the app-password store: from an OAuth session, another

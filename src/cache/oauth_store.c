@@ -3,6 +3,7 @@
 #include "cache/session_store_internal.h"
 #include "util/log.h"
 #include "util/paths.h"
+#include "util/userdata.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,13 +18,13 @@
 
 typedef enum { FILE_STATE, FILE_TEMP, FILE_KEY } file_kind;
 
+/* In the Wii U user's own folder, so nothing is named after the console's user
+ * ID. These names are also listed in util/userdata.c. */
 static bool
-path_for(char *out, size_t out_size, uint32_t user, file_kind kind)
+path_for(char *out, size_t out_size, file_kind kind)
 {
-   static const char *const SUFFIX[] = { "dat", "tmp", "key" };
-   char name[32];
-   snprintf(name, sizeof(name), "oauth-%08x.%s", (unsigned) user, SUFFIX[kind]);
-   return murmur_data_path(out, out_size, name);
+   static const char *const NAMES[] = { "oauth.dat", "oauth.tmp", "oauth.key" };
+   return murmur_user_path(out, out_size, NAMES[kind]);
 }
 
 /* The record's fields, in file order. */
@@ -159,12 +160,12 @@ promote(const char *path, const char *tmp,
 }
 
 bool
-murmur_oauth_store_save(uint32_t user, const murmur_oauth_record *record)
+murmur_oauth_store_save(const murmur_oauth_record *record)
 {
    char path[MURMUR_PATH_MAX], tmp[MURMUR_PATH_MAX], key_path[MURMUR_PATH_MAX];
-   if (!record || !path_for(path, sizeof(path), user, FILE_STATE) ||
-       !path_for(tmp, sizeof(tmp), user, FILE_TEMP) ||
-       !path_for(key_path, sizeof(key_path), user, FILE_KEY)) {
+   if (!record || !path_for(path, sizeof(path), FILE_STATE) ||
+       !path_for(tmp, sizeof(tmp), FILE_TEMP) ||
+       !path_for(key_path, sizeof(key_path), FILE_KEY)) {
       return false;
    }
 
@@ -224,7 +225,7 @@ murmur_oauth_store_save(uint32_t user, const murmur_oauth_record *record)
 }
 
 bool
-murmur_oauth_store_load(uint32_t user, murmur_oauth_record *out)
+murmur_oauth_store_load(murmur_oauth_record *out)
 {
    if (!out) {
       return false;
@@ -232,9 +233,9 @@ murmur_oauth_store_load(uint32_t user, murmur_oauth_record *out)
    memset(out, 0, sizeof(*out));
 
    char path[MURMUR_PATH_MAX], tmp[MURMUR_PATH_MAX], key_path[MURMUR_PATH_MAX];
-   if (!path_for(path, sizeof(path), user, FILE_STATE) ||
-       !path_for(tmp, sizeof(tmp), user, FILE_TEMP) ||
-       !path_for(key_path, sizeof(key_path), user, FILE_KEY)) {
+   if (!path_for(path, sizeof(path), FILE_STATE) ||
+       !path_for(tmp, sizeof(tmp), FILE_TEMP) ||
+       !path_for(key_path, sizeof(key_path), FILE_KEY)) {
       return false;
    }
 
@@ -252,11 +253,11 @@ murmur_oauth_store_load(uint32_t user, murmur_oauth_record *out)
 }
 
 bool
-murmur_oauth_store_exists(uint32_t user)
+murmur_oauth_store_exists(void)
 {
    for (file_kind kind = FILE_STATE; kind <= FILE_TEMP; kind++) {
       char path[MURMUR_PATH_MAX];
-      if (path_for(path, sizeof(path), user, kind)) {
+      if (path_for(path, sizeof(path), kind)) {
          FILE *f = fopen(path, "rb");
          if (f) {
             fclose(f);
@@ -268,12 +269,16 @@ murmur_oauth_store_exists(uint32_t user)
 }
 
 bool
-murmur_oauth_store_clear(uint32_t user)
+murmur_oauth_store_clear(void)
 {
+   /* With no folder nothing was read or saved, so there is nothing to erase. */
+   if (murmur_userdata_status() != MURMUR_USERDATA_READY) {
+      return true;
+   }
    bool ok = true;
    for (file_kind kind = FILE_STATE; kind <= FILE_KEY; kind++) {
       char path[MURMUR_PATH_MAX];
-      ok = path_for(path, sizeof(path), user, kind) && murmur_store_shred(path) && ok;
+      ok = path_for(path, sizeof(path), kind) && murmur_store_shred(path) && ok;
    }
    return ok;
 }
