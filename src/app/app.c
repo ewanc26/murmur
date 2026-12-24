@@ -47,9 +47,9 @@ murmur_app_create(void)
    } else if (murmur_userdata_status() == MURMUR_USERDATA_NO_STORAGE) {
       murmur_app_set_notice(app, "No folder on the SD card for this user, so "
                                  "your sign-in will not be saved.", true);
-   } else if (murmur_userdata_legacy_held() && !murmur_session_store_exists()) {
-      murmur_app_set_notice(app, "An older sign-in on the card could not be checked "
-                                 "as yours, so it was not used. Sign in again.", true);
+   } else if (murmur_userdata_legacy_held() && !murmur_session_has_saved()) {
+      murmur_app_set_notice(app, "An older sign-in on the card was not used. "
+                                 "Sign in again.", true);
    }
 
    curl_version_info_data *curl_info = curl_version_info(CURLVERSION_NOW);

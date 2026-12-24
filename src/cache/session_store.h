@@ -89,6 +89,10 @@ typedef enum {
  * (util/userdata.h). */
 murmur_sign_out_result murmur_session_store_sign_out(void);
 
+/* Only that older sign-in: for signing out while this user's saved password
+ * session belongs to another account and stays. */
+murmur_sign_out_result murmur_session_store_sign_out_older(void);
+
 #ifdef __cplusplus
 }
 #endif

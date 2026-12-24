@@ -4,6 +4,7 @@
 
 #include "atproto/oauth_flow.h"
 #include "cache/oauth_store.h"
+#include "util/userdata.h"
 
 static void
 wipe(void *p, size_t n)
@@ -15,10 +16,10 @@ wipe(void *p, size_t n)
 /* The user asked to sign out. Anything left behind is said, after whatever
  * the message already says. */
 static void
-sign_out_store(murmur_job_result *r)
+say_left(murmur_job_result *r, murmur_sign_out_result signed_out)
 {
    const char *left = NULL;
-   switch (murmur_session_store_sign_out()) {
+   switch (signed_out) {
       case MURMUR_SIGN_OUT_LEGACY_HELD:
          left = "An older sign-in on the card was left: its owner could not be checked.";
          break;
@@ -26,7 +27,7 @@ sign_out_store(murmur_job_result *r)
          left = "An older sign-in on the card could not be locked and may come back: see the README.";
          break;
       case MURMUR_SIGN_OUT_FAILED:
-         left = "The saved sign-in could not be erased from the SD card.";
+         left = "A saved sign-in could not be erased from the SD card and may come back: see the README.";
          break;
       case MURMUR_SIGN_OUT_DONE:
       default:
@@ -46,10 +47,11 @@ murmur_session_clear_password_store(murmur_job_result *r)
                          strcmp(saved.did, g_session.did) != 0;
       wipe(&saved, sizeof(saved));
       if (other) {
+         say_left(r, murmur_session_store_sign_out_older());
          return;
       }
    }
-   sign_out_store(r);
+   say_left(r, murmur_session_store_sign_out());
 }
 
 /* --- what the screen shows and sends --- */
@@ -357,6 +359,7 @@ murmur_session_run_console_oauth(const murmur_job_input *in, murmur_job_result *
             murmur_session_store_clear();
          }
          wipe(&legacy, sizeof(legacy));
+         murmur_userdata_supersede_legacy();
          r->ok = true;
          *state = MURMUR_AUTH_SIGNED_IN;
          if (!revoked) {

@@ -265,11 +265,20 @@ legacy_present(void)
    return false;
 }
 
-static bool
-adoption_done(void)
+/* 1 finished, 0 not, -1 the card would not say. */
+static int
+done_state(void)
 {
    char path[MURMUR_PATH_MAX];
-   return murmur_data_path(path, sizeof(path), DONE_FILE) && !absent(path);
+   struct stat st;
+   if (!murmur_data_path(path, sizeof(path), DONE_FILE)) {
+      return -1;
+   }
+   errno = 0;
+   if (stat(path, &st) == 0) {
+      return 1;
+   }
+   return errno == ENOENT ? 0 : -1;
 }
 
 static id_file_result
@@ -303,6 +312,15 @@ make_mark(const char *path)
    return !s_marks_fail && (mkdir(path, 0777) == 0 || !absent(path));
 }
 
+/* This profile no longer adopts a sign-in by itself. */
+static bool
+refuse_mine(void)
+{
+   char path[MURMUR_PATH_MAX];
+   return profile_path(path, sizeof(path), s_profile, REFUSED_MARK) &&
+          make_mark(path);
+}
+
 /* Both marks, each tried whatever happens to the other. */
 static bool
 quarantine(void)
@@ -334,7 +352,7 @@ adopt_older_files(uint32_t user_id, int profile)
    char claim[MURMUR_PATH_MAX];
    char done[MURMUR_PATH_MAX];
    if (!murmur_data_path(claim, sizeof(claim), CLAIM_FILE) ||
-       !murmur_data_path(done, sizeof(done), DONE_FILE) || adoption_done()) {
+       !murmur_data_path(done, sizeof(done), DONE_FILE) || done_state() != 0) {
       return;
    }
 
@@ -383,7 +401,7 @@ void
 murmur_userdata_refresh_held(void)
 {
    s_held = false;
-   if (s_state != MURMUR_USERDATA_READY || adoption_done() || !legacy_present()) {
+   if (s_state != MURMUR_USERDATA_READY || done_state() == 1 || !legacy_present()) {
       return;
    }
    uint32_t claimant = 0;
@@ -404,14 +422,46 @@ murmur_userdata_refresh_held(void)
 murmur_legacy_signin
 murmur_userdata_legacy_sign_out(void)
 {
-   if (s_state != MURMUR_USERDATA_READY || adoption_done() || !legacy_present()) {
+   if (s_state != MURMUR_USERDATA_READY) {
+      return MURMUR_LEGACY_LEAVE;
+   }
+   const int done = done_state();
+   if (done == 1 || !legacy_present()) {
       return MURMUR_LEGACY_LEAVE;
    }
    uint32_t claimant = 0;
    if (read_claim(&claimant) == ID_FILE_OK) {
-      return claimant == s_user ? MURMUR_LEGACY_OWNED : MURMUR_LEGACY_LEAVE;
+      if (claimant != s_user) {
+         return MURMUR_LEGACY_LEAVE;
+      }
+      if (done == 0) {
+         /* Marked before anything is wiped, so that losing power part way
+          * through cannot bring back what is left. */
+         (void) refuse_mine();
+         return MURMUR_LEGACY_OWNED;
+      }
    }
    return quarantine() ? MURMUR_LEGACY_HELD : MURMUR_LEGACY_UNSAFE;
+}
+
+void
+murmur_userdata_supersede_legacy(void)
+{
+   static const char *const NAMES[] = { SESSION_FILE, SESSION_TMP_FILE };
+   uint32_t claimant = 0;
+   if (s_state != MURMUR_USERDATA_READY || done_state() == 1 ||
+       read_claim(&claimant) != ID_FILE_OK || claimant != s_user) {
+      return;
+   }
+   char path[MURMUR_PATH_MAX];
+   for (size_t i = 0; i < sizeof(NAMES) / sizeof(NAMES[0]); i++) {
+      if (murmur_data_path(path, sizeof(path), NAMES[i]) && !absent(path)) {
+         if (!refuse_mine()) {
+            MURMUR_LOGW("userdata: the replaced older sign-in could not be marked");
+         }
+         return;
+      }
+   }
 }
 
 bool
@@ -425,7 +475,7 @@ murmur_userdata_key_seals_legacy(void)
 {
    char path[MURMUR_PATH_MAX];
    uint32_t claimant = 0;
-   if (s_state != MURMUR_USERDATA_READY ||
+   if (s_state != MURMUR_USERDATA_READY || done_state() == 1 ||
        (read_claim(&claimant) == ID_FILE_OK && claimant != s_user) ||
        !murmur_data_path(path, sizeof(path), KEY_FILE) || !absent(path)) {
       return false;

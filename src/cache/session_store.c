@@ -8,8 +8,10 @@
 #include <mbedtls/aes.h>
 
 #include <stdint.h>
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #define SESSION_FILE "session.dat"
 #define DEVICE_KEY_FILE "device.key"
@@ -380,6 +382,7 @@ murmur_session_store_save(const murmur_stored_session *session)
       goto done;
    }
 
+   murmur_userdata_supersede_legacy();
    MURMUR_LOGI("session store: saved credentials for %s", session->handle);
 
 done:
@@ -496,8 +499,11 @@ murmur_store_shred(const char *path)
 {
    FILE *f = fopen(path, "r+b");
    if (!f) {
-      /* Nothing there is the desired end state. */
-      return true;
+      /* Nothing there is the desired end state. A file that will not open is
+       * still there. */
+      struct stat st;
+      errno = 0;
+      return stat(path, &st) != 0 && errno == ENOENT;
    }
 
    if (fseek(f, 0, SEEK_END) != 0) {
@@ -539,8 +545,11 @@ clear_own(bool keep_key)
       return false;
    }
 
-   /* Order matters only for the log message; both are gone either way. */
+   /* Order matters only for the log message; all are gone either way. */
    bool ok = murmur_store_shred(session_path);
+   char tmp_path[MURMUR_PATH_MAX];
+   ok = data_file(tmp_path, sizeof(tmp_path), SESSION_FILE ".tmp") &&
+        murmur_store_shred(tmp_path) && ok;
    ok = (keep_key || murmur_store_shred(key_path)) && ok;
 
    MURMUR_LOGI("session store: cleared (%s)", ok ? "ok" : "with errors");
@@ -553,6 +562,33 @@ murmur_session_store_clear(void)
    return clear_own(murmur_userdata_key_seals_legacy());
 }
 
+/* The older sign-in in the data directory, once proven this user's. */
+static bool
+wipe_older(void)
+{
+   static const char *const NAMES[] = { SESSION_FILE, SESSION_FILE ".tmp",
+                                        DEVICE_KEY_FILE };
+   char path[MURMUR_PATH_MAX];
+   bool ok = true;
+   for (size_t i = 0; i < sizeof(NAMES) / sizeof(NAMES[0]); i++) {
+      ok = murmur_data_path(path, sizeof(path), NAMES[i]) && murmur_store_shred(path) && ok;
+   }
+   return ok;
+}
+
+/* A file left behind matters most: it can sign the user back in. */
+static murmur_sign_out_result
+sign_out_result(murmur_legacy_signin legacy, bool ok)
+{
+   if (!ok) {
+      return MURMUR_SIGN_OUT_FAILED;
+   }
+   if (legacy == MURMUR_LEGACY_UNSAFE) {
+      return MURMUR_SIGN_OUT_LEGACY_UNSAFE;
+   }
+   return legacy == MURMUR_LEGACY_HELD ? MURMUR_SIGN_OUT_LEGACY_HELD : MURMUR_SIGN_OUT_DONE;
+}
+
 murmur_sign_out_result
 murmur_session_store_sign_out(void)
 {
@@ -561,24 +597,22 @@ murmur_session_store_sign_out(void)
       return MURMUR_SIGN_OUT_DONE;
    }
    const murmur_legacy_signin legacy = murmur_userdata_legacy_sign_out();
-   bool ok = clear_own(legacy != MURMUR_LEGACY_OWNED &&
-                       murmur_userdata_key_seals_legacy());
-
-   if (legacy == MURMUR_LEGACY_OWNED) {
-      static const char *const NAMES[] = { SESSION_FILE, SESSION_FILE ".tmp",
-                                           DEVICE_KEY_FILE };
-      char path[MURMUR_PATH_MAX];
-      for (size_t i = 0; i < sizeof(NAMES) / sizeof(NAMES[0]); i++) {
-         ok = murmur_data_path(path, sizeof(path), NAMES[i]) && murmur_store_shred(path) && ok;
-      }
-   }
+   /* The older copy first: it is the one that could come back. */
+   bool ok = legacy != MURMUR_LEGACY_OWNED || wipe_older();
+   ok = clear_own(legacy != MURMUR_LEGACY_OWNED &&
+                  murmur_userdata_key_seals_legacy()) && ok;
    murmur_userdata_refresh_held();
+   return sign_out_result(legacy, ok);
+}
 
-   if (legacy == MURMUR_LEGACY_UNSAFE) {
-      return MURMUR_SIGN_OUT_LEGACY_UNSAFE;
+murmur_sign_out_result
+murmur_session_store_sign_out_older(void)
+{
+   if (murmur_userdata_status() != MURMUR_USERDATA_READY) {
+      return MURMUR_SIGN_OUT_DONE;
    }
-   if (!ok) {
-      return MURMUR_SIGN_OUT_FAILED;
-   }
-   return legacy == MURMUR_LEGACY_HELD ? MURMUR_SIGN_OUT_LEGACY_HELD : MURMUR_SIGN_OUT_DONE;
+   const murmur_legacy_signin legacy = murmur_userdata_legacy_sign_out();
+   const bool ok = legacy != MURMUR_LEGACY_OWNED || wipe_older();
+   murmur_userdata_refresh_held();
+   return sign_out_result(legacy, ok);
 }
