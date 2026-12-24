@@ -25,7 +25,9 @@
 #define REFUSED_MARK "legacy-refused"
 
 #define OWNER_TAG "murmur-owner 1"
-#define CLAIM_TAG "murmur-claim 1"
+/* Version 2 also records what the older session files held when claimed. */
+#define CLAIM_TAG "murmur-claim 2"
+#define CLAIM_TAG_UNPRINTED "murmur-claim 1"
 
 /*
  * What an older build kept in the data directory and is now per user, in the
@@ -57,6 +59,7 @@ static uint32_t s_user = 0;
 static bool s_held = false;
 static bool s_claim_failed = false;
 static bool s_marks_fail = false;
+static bool s_may_return = false;
 static int (*s_rename)(const char *, const char *) = NULL;
 
 static bool
@@ -116,7 +119,7 @@ read_id_file(const char *path, const char *tag, uint32_t *id)
 
 /* Temporary file then rename, so the file is either whole or not there. */
 static bool
-write_id_file(const char *path, const char *tag, uint32_t id)
+write_whole_file(const char *path, const char *text)
 {
    char tmp[MURMUR_PATH_MAX];
    int n = snprintf(tmp, sizeof(tmp), "%s.tmp", path);
@@ -128,7 +131,7 @@ write_id_file(const char *path, const char *tag, uint32_t id)
    if (!f) {
       return false;
    }
-   bool ok = fprintf(f, "%s %08x\n", tag, (unsigned) id) > 0 && fflush(f) == 0;
+   bool ok = fputs(text, f) >= 0 && fflush(f) == 0;
    if (ok) {
       (void) fsync(fileno(f));
    }
@@ -140,6 +143,82 @@ write_id_file(const char *path, const char *tag, uint32_t id)
       return false;
    }
    return true;
+}
+
+static bool
+write_id_file(const char *path, const char *tag, uint32_t id)
+{
+   char text[64];
+   snprintf(text, sizeof(text), "%s %08x\n", tag, (unsigned) id);
+   return write_whole_file(path, text);
+}
+
+/* The older session files as they were: whether each was there, how long it
+ * was and a hash of it. Every save uses a fresh nonce, so a file written since
+ * does not match. Not for secrecy, and never logged. */
+#define PRINTED_COUNT 2
+#define PRINT_NONE 0xFFFFFFFFu
+static const char *const PRINTED[PRINTED_COUNT] = { SESSION_FILE,
+                                                    SESSION_TMP_FILE };
+typedef struct {
+   uint32_t length[PRINTED_COUNT]; /* PRINT_NONE: not there */
+   uint32_t high[PRINTED_COUNT];
+   uint32_t low[PRINTED_COUNT];
+} signin_print;
+
+/* False when the card will not say what is there. */
+static bool
+print_file(const char *name, uint32_t *length, uint32_t *high, uint32_t *low)
+{
+   char path[MURMUR_PATH_MAX];
+   *length = PRINT_NONE;
+   *high = 0;
+   *low = 0;
+   if (!murmur_data_path(path, sizeof(path), name)) {
+      return false;
+   }
+   FILE *f = fopen(path, "rb");
+   if (!f) {
+      return absent(path);
+   }
+   uint64_t hash = 14695981039346656037ull; /* FNV-1a */
+   uint32_t total = 0;
+   unsigned char buf[256];
+   size_t n;
+   bool shredded = false;
+   while ((n = fread(buf, 1, sizeof(buf), f)) > 0 && total < (1u << 20)) {
+      if (total == 0 && n >= 16) {
+         static const unsigned char ZEROS[16];
+         /* A wipe writes zeros from the start: a file it reached, even part
+          * way, holds no sign-in and may be finished off. */
+         shredded = memcmp(buf, ZEROS, sizeof(ZEROS)) == 0;
+      }
+      for (size_t i = 0; i < n; i++) {
+         hash = (hash ^ buf[i]) * 1099511628211ull;
+      }
+      total += (uint32_t) n;
+   }
+   const bool ok = !ferror(f) && total < (1u << 20);
+   fclose(f);
+   if (ok && shredded) {
+      return true; /* as if it had gone: *length is still PRINT_NONE */
+   }
+   *length = total;
+   *high = (uint32_t) (hash >> 32);
+   *low = (uint32_t) hash;
+   return ok;
+}
+
+static bool
+format_claim(char *out, size_t out_size, uint32_t id, const signin_print *p)
+{
+   const int n = snprintf(out, out_size,
+                          CLAIM_TAG " %08x %08x %08x %08x %08x %08x %08x\n",
+                          (unsigned) id, (unsigned) p->length[0],
+                          (unsigned) p->high[0], (unsigned) p->low[0],
+                          (unsigned) p->length[1], (unsigned) p->high[1],
+                          (unsigned) p->low[1]);
+   return n > 0 && (size_t) n < out_size;
 }
 
 static bool
@@ -341,14 +420,93 @@ has_own_signin(void)
    return false;
 }
 
+/* `print` is left unset, with `*printed` false, for a claim made without one. */
 static id_file_result
-read_claim(uint32_t *claimant)
+read_claim_print(uint32_t *claimant, signin_print *print, bool *printed)
 {
    char path[MURMUR_PATH_MAX];
+   *printed = false;
    if (!murmur_data_path(path, sizeof(path), CLAIM_FILE)) {
       return ID_FILE_BAD;
    }
-   return read_id_file(path, CLAIM_TAG, claimant);
+   FILE *f = fopen(path, "rb");
+   if (!f) {
+      return absent(path) ? ID_FILE_ABSENT : ID_FILE_BAD;
+   }
+   char buf[128];
+   const size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+   fclose(f);
+   buf[n] = '\0';
+
+   unsigned v[7];
+   char again[128];
+   if (strncmp(buf, CLAIM_TAG " ", strlen(CLAIM_TAG " ")) != 0) {
+      return read_id_file(path, CLAIM_TAG_UNPRINTED, claimant);
+   }
+   if (sscanf(buf + strlen(CLAIM_TAG), " %8x %8x %8x %8x %8x %8x %8x", &v[0],
+              &v[1], &v[2], &v[3], &v[4], &v[5], &v[6]) != 7 || v[0] == 0) {
+      return ID_FILE_BAD;
+   }
+   for (int i = 0; i < PRINTED_COUNT; i++) {
+      print->length[i] = v[1 + 3 * i];
+      print->high[i] = v[2 + 3 * i];
+      print->low[i] = v[3 + 3 * i];
+   }
+   if (!format_claim(again, sizeof(again), v[0], print) || strcmp(again, buf) != 0) {
+      return ID_FILE_BAD;
+   }
+   *claimant = v[0];
+   *printed = true;
+   return ID_FILE_OK;
+}
+
+static id_file_result
+read_claim(uint32_t *claimant)
+{
+   signin_print print;
+   bool printed;
+   return read_claim_print(claimant, &print, &printed);
+}
+
+static bool
+write_claim(uint32_t user_id)
+{
+   char path[MURMUR_PATH_MAX];
+   char text[128];
+   signin_print print;
+   for (int i = 0; i < PRINTED_COUNT; i++) {
+      if (!print_file(PRINTED[i], &print.length[i], &print.high[i], &print.low[i])) {
+         return false;
+      }
+   }
+   return murmur_data_path(path, sizeof(path), CLAIM_FILE) &&
+          format_claim(text, sizeof(text), user_id, &print) &&
+          write_whole_file(path, text);
+}
+
+/* Whether the older session files are still the ones claimed: 1 yes, 0 no, -1
+ * the card will not say. One that has gone has been moved or wiped. */
+static int
+signin_unchanged(void)
+{
+   uint32_t claimant = 0;
+   signin_print claimed;
+   bool printed;
+   if (read_claim_print(&claimant, &claimed, &printed) != ID_FILE_OK) {
+      return -1;
+   }
+   for (int i = 0; i < PRINTED_COUNT; i++) {
+      uint32_t length, high, low;
+      if (!print_file(PRINTED[i], &length, &high, &low)) {
+         return -1;
+      }
+      if (length != PRINT_NONE &&
+          (!printed || length != claimed.length[i] ||
+           high != claimed.high[i] || low != claimed.low[i])) {
+         return 0;
+      }
+   }
+   return 1;
 }
 
 static bool
@@ -435,7 +593,7 @@ adopt_older_files(uint32_t user_id, int profile)
          if (quarantined() || refused()) {
             return;
          }
-         if (!write_id_file(claim, CLAIM_TAG, user_id)) {
+         if (!write_claim(user_id)) {
             MURMUR_LOGW("userdata: could not record who adopts the older files");
             claim_failed();
             return;
@@ -457,10 +615,18 @@ adopt_older_files(uint32_t user_id, int profile)
    /* A sign-in of this user's own stands; an older one must not take its place
     * if theirs is later cleared. */
    const int over = mark_state(SIGNIN_OVER_MARK);
-   if (over == 0 && has_own_signin() && signin_waiting() && !refuse_mine()) {
+   const bool unchanged = signin_unchanged() == 1;
+   const bool replaced = over == 0 && has_own_signin() && signin_waiting();
+   if (replaced && !refuse_mine()) {
       MURMUR_LOGW("userdata: the replaced older sign-in could not be marked");
+      s_may_return = unchanged;
    }
-   const bool no_signin = over != 0 || refused();
+   /* Files written since the claim may be someone else's: not taken. */
+   const bool changed = over == 0 && !unchanged;
+   if (changed) {
+      MURMUR_LOGW("userdata: the older sign-in is not the one claimed; left alone");
+   }
+   const bool no_signin = over != 0 || changed || replaced || refused();
    bool all = true;
    for (size_t i = 0; i < PERSONAL_COUNT; i++) {
       if (no_signin && is_signin(PERSONAL_FILES[i])) {
@@ -487,13 +653,17 @@ void
 murmur_userdata_refresh_held(void)
 {
    s_held = false;
+   if (done_state() == 1 || !signin_waiting()) {
+      s_may_return = false;
+   }
    if (s_state != MURMUR_USERDATA_READY || done_state() == 1 || !legacy_present()) {
       return;
    }
    uint32_t claimant = 0;
    switch (read_claim(&claimant)) {
       case ID_FILE_OK:
-         s_held = claimant == s_user && (refused() || done_state() < 0);
+         s_held = claimant == s_user &&
+                  (refused() || done_state() < 0 || signin_unchanged() != 1);
          break;
       case ID_FILE_ABSENT:
          s_held = s_claim_failed || refused() || quarantined();
@@ -521,6 +691,12 @@ murmur_userdata_legacy_sign_out(void)
          return MURMUR_LEGACY_LEAVE;
       }
       if (done == 0) {
+         const int same = signin_unchanged();
+         if (same != 1) {
+            /* Written since it was claimed, or unreadable: never wiped. */
+            const bool marked = refuse_mine();
+            return same == 0 || marked ? MURMUR_LEGACY_HELD : MURMUR_LEGACY_UNSAFE;
+         }
          /* Marked before anything is wiped, so that losing power part way
           * through cannot bring back what is left. */
          if (!refuse_mine()) {
@@ -546,6 +722,7 @@ murmur_userdata_supersede_legacy(void)
       if (murmur_data_path(path, sizeof(path), NAMES[i]) && !absent(path)) {
          if (!refuse_mine()) {
             MURMUR_LOGW("userdata: the replaced older sign-in could not be marked");
+            s_may_return = signin_unchanged() == 1;
          }
          murmur_userdata_refresh_held();
          return;
@@ -557,6 +734,12 @@ bool
 murmur_userdata_legacy_held(void)
 {
    return s_held;
+}
+
+bool
+murmur_userdata_legacy_may_return(void)
+{
+   return s_may_return;
 }
 
 bool
@@ -587,6 +770,7 @@ murmur_userdata_init(uint32_t user_id)
    s_user = user_id;
    s_held = false;
    s_claim_failed = false;
+   s_may_return = false;
 
    if (user_id == 0) {
       MURMUR_LOGW("userdata: console user not identified; nothing personal "

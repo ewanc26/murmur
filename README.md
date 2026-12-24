@@ -146,9 +146,13 @@ an older version since the upgrade, because those files may then be theirs.
 
 Once the take-over has finished, a sign-in that an earlier version writes, for
 example after going back to it, is not moved or wiped by later versions. Delete
-those files by hand if you no longer want them. If the take-over was interrupted
-and someone else then used an earlier version, their files can still be taken or
-wiped by the first user.
+those files by hand if you no longer want them.
+
+The claim also records what the older sign-in files held. If one has been
+written since, for example by someone using an earlier version before the
+take-over finished, Murmur cannot tell whose it is: it neither uses nor wipes
+it. If you are sure the files are yours, sign out, turn the console off, delete
+`legacy-claim` along with the marks above, then start Murmur as the user they belong to.
 
 ## Using
 

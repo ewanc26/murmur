@@ -47,6 +47,8 @@ murmur_app_create(void)
    } else if (murmur_userdata_status() == MURMUR_USERDATA_NO_STORAGE) {
       murmur_app_set_notice(app, "No folder on the SD card for this user, so "
                                  "your sign-in will not be saved.", true);
+   } else if (murmur_userdata_legacy_may_return()) {
+      murmur_app_set_notice(app, "An older sign-in on the card may come back.", true);
    } else if (murmur_userdata_legacy_held() && !murmur_session_has_saved()) {
       murmur_app_set_notice(app, "An older sign-in on the card was not used. "
                                  "Sign in again.", true);
@@ -179,7 +181,8 @@ handle_job_result(murmur_app *app, const murmur_job_result *result)
          if (result->ok) {
             char message[MURMUR_MESSAGE_MAX];
             snprintf(message, sizeof(message), "Signed in as %s", murmur_session_handle());
-            murmur_app_set_notice(app, message, false);
+            murmur_app_set_notice(app, result->message[0] ? result->message : message,
+                                  result->message[0] != '\0');
             /* Warm the Spaces list while the person is still on the menu, so
              * opening it shows today's list rather than the cached one. */
             app->selected = 0;

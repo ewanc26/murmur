@@ -430,13 +430,16 @@ run_job_kind(murmur_job_kind kind, const murmur_job_input *in, murmur_auth_state
 static murmur_job_result
 run_job(murmur_job_kind kind, const murmur_job_input *in, murmur_auth_state *state)
 {
-   const murmur_job_result r = run_job_kind(kind, in, state);
+   murmur_job_result r = run_job_kind(kind, in, state);
    if (r.ok && *state == MURMUR_AUTH_SIGNED_IN && murmur_session_has_saved() &&
        (kind == MURMUR_JOB_LOGIN ||
         kind == MURMUR_JOB_OAUTH ||
         kind == MURMUR_JOB_RESUME ||
         kind == MURMUR_JOB_OAUTH_CONSOLE)) {
       murmur_userdata_supersede_legacy();
+      if (murmur_userdata_legacy_may_return() && !r.message[0]) {
+         murmur_session_set_message(&r, "An older sign-in on the card may come back.");
+      }
    }
    return r;
 }

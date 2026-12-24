@@ -48,8 +48,10 @@ murmur_app_draw_diagnostics(murmur_app *app, murmur_render *r, murmur_surface_id
    /* Murmur's own directory number, never the console's user ID. */
    if (murmur_userdata_status() == MURMUR_USERDATA_READY) {
       const bool held = murmur_userdata_legacy_held();
-      ROW("Profile", held, "users/%d%s", murmur_userdata_profile(),
-          held ? " - older sign-in held" : "");
+      const bool back = murmur_userdata_legacy_may_return();
+      ROW("Profile", held || back, "users/%d%s", murmur_userdata_profile(),
+          back ? " - older sign-in may return"
+               : held ? " - older sign-in held" : "");
    } else {
       ROW("Profile", true, "%s - sign-in is not saved",
           murmur_userdata_status() == MURMUR_USERDATA_NO_STORAGE
