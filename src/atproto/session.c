@@ -177,7 +177,7 @@ bool
 murmur_session_has_saved(void)
 {
    return murmur_session_store_exists() ||
-          (murmur_oauth_port_get() && murmur_oauth_store_exists(g_session.user));
+          (murmur_oauth_port_get() && murmur_oauth_store_exists());
 }
 
 /* --- the jobs themselves --- */
@@ -365,9 +365,16 @@ run_job_kind(murmur_job_kind kind, const murmur_job_input *in, murmur_auth_state
    if (kind == MURMUR_JOB_RESUME && murmur_session_resume_oauth(&r, state)) {
       return r;
    }
-   if (kind == MURMUR_JOB_LOGOUT && !murmur_session_forget_oauth()) {
-      murmur_session_set_message(&r, "Signed out here. The server did not confirm it: "
-                                     "remove Murmur in your account settings.");
+   if (kind == MURMUR_JOB_LOGOUT) {
+      bool erased = true;
+      const bool revoked = murmur_session_forget_oauth(&erased);
+      if (!revoked) {
+         murmur_session_set_message(&r, "Signed out here. The server did not confirm it: "
+                                        "remove Murmur in your account settings.%s%s",
+                                    erased ? "" : " ", erased ? "" : MURMUR_NOT_ERASED);
+      } else if (!erased) {
+         murmur_session_set_message(&r, "Signed out here. %s", MURMUR_NOT_ERASED);
+      }
    }
 
 #ifdef MURMUR_HAS_WOLFRAM

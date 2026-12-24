@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 void murmur_test_set_root(const char *path);
@@ -236,22 +237,26 @@ test_store(const char *root)
 
    static unsigned char old_file[20000], new_file[20000];
    char dat[512], tmp[512], key[512];
-   file_path(dat, sizeof(dat), root, "oauth-00000001.dat");
-   file_path(tmp, sizeof(tmp), root, "oauth-00000001.tmp");
-   file_path(key, sizeof(key), root, "oauth-00000001.key");
-   murmur_oauth_store_clear(1);
-   murmur_oauth_store_clear(2);
+   (void) root;
+   CHECK(murmur_userdata_init(2) == MURMUR_USERDATA_READY);
+   CHECK(murmur_oauth_store_clear());
+   CHECK(murmur_userdata_init(1) == MURMUR_USERDATA_READY);
+   CHECK(murmur_oauth_store_clear());
+   CHECK(murmur_user_path(dat, sizeof(dat), "oauth.dat"));
+   CHECK(murmur_user_path(tmp, sizeof(tmp), "oauth.tmp"));
+   CHECK(murmur_user_path(key, sizeof(key), "oauth.key"));
+   CHECK(strstr(dat, "00000001") == NULL);
 
    murmur_oauth_record out;
-   CHECK(!murmur_oauth_store_exists(1));
-   CHECK(!murmur_oauth_store_load(1, &out));
+   CHECK(!murmur_oauth_store_exists());
+   CHECK(!murmur_oauth_store_load(&out));
    CHECK(slurp(key, old_file, sizeof(old_file)) == 0); /* a load makes no key */
 
    const murmur_oauth_record a = record_for("refresh-AAAA");
    const murmur_oauth_record b = record_for("refresh-BBBB");
-   CHECK(murmur_oauth_store_save(1, &a));
-   CHECK(murmur_oauth_store_exists(1));
-   CHECK(murmur_oauth_store_load(1, &out));
+   CHECK(murmur_oauth_store_save(&a));
+   CHECK(murmur_oauth_store_exists());
+   CHECK(murmur_oauth_store_load(&out));
    CHECK(memcmp(&out, &a, sizeof(a)) == 0);
 
    const size_t old_size = slurp(dat, old_file, sizeof(old_file));
@@ -263,52 +268,65 @@ test_store(const char *root)
    CHECK(!plain);
 
    /* Each Wii U user has their own. */
-   CHECK(!murmur_oauth_store_load(2, &out));
-   CHECK(murmur_oauth_store_save(2, &b));
-   CHECK(murmur_oauth_store_load(1, &out) && strcmp(out.session, "refresh-AAAA") == 0);
-   CHECK(murmur_oauth_store_clear(2));
-   CHECK(!murmur_oauth_store_exists(2));
-   CHECK(murmur_oauth_store_load(1, &out));
+   CHECK(murmur_userdata_init(2) == MURMUR_USERDATA_READY);
+   CHECK(!murmur_oauth_store_load(&out));
+   CHECK(murmur_oauth_store_save(&b));
+   CHECK(murmur_userdata_init(1) == MURMUR_USERDATA_READY);
+   CHECK(murmur_oauth_store_load(&out) && strcmp(out.session, "refresh-AAAA") == 0);
+   CHECK(murmur_userdata_init(2) == MURMUR_USERDATA_READY);
+   CHECK(murmur_oauth_store_clear());
+   CHECK(!murmur_oauth_store_exists());
+
+   /* With no user identified nothing is read or written, and clearing has
+    * nothing to fail at. */
+   CHECK(murmur_userdata_init(0) == MURMUR_USERDATA_NO_USER);
+   CHECK(!murmur_oauth_store_save(&a));
+   CHECK(!murmur_oauth_store_load(&out));
+   CHECK(!murmur_oauth_store_exists());
+   CHECK(murmur_oauth_store_clear());
+
+   CHECK(murmur_userdata_init(1) == MURMUR_USERDATA_READY);
+   CHECK(murmur_oauth_store_load(&out));
 
    /* Power cut after the temporary file was written, before the old one went:
     * the temporary file is the newer token. */
-   CHECK(murmur_oauth_store_save(1, &b));
+   CHECK(murmur_oauth_store_save(&b));
    const size_t new_size = slurp(dat, new_file, sizeof(new_file));
    spit(dat, old_file, old_size);
    spit(tmp, new_file, new_size);
-   CHECK(murmur_oauth_store_load(1, &out) && strcmp(out.session, "refresh-BBBB") == 0);
+   CHECK(murmur_oauth_store_load(&out) && strcmp(out.session, "refresh-BBBB") == 0);
    CHECK(slurp(tmp, old_file + old_size, 1) == 0);
 
    /* Cut between removing the old file and renaming. */
    remove(dat);
    spit(tmp, new_file, new_size);
-   CHECK(murmur_oauth_store_exists(1));
-   CHECK(murmur_oauth_store_load(1, &out) && strcmp(out.session, "refresh-BBBB") == 0);
+   CHECK(murmur_oauth_store_exists());
+   CHECK(murmur_oauth_store_load(&out) && strcmp(out.session, "refresh-BBBB") == 0);
 
    /* Cut while writing the temporary file: the old one still holds. */
    spit(tmp, new_file, new_size / 2);
-   CHECK(murmur_oauth_store_load(1, &out) && strcmp(out.session, "refresh-BBBB") == 0);
+   CHECK(murmur_oauth_store_load(&out) && strcmp(out.session, "refresh-BBBB") == 0);
 
    /* A save over either leftover still works. */
    remove(dat);
    spit(tmp, new_file, new_size);
-   CHECK(murmur_oauth_store_save(1, &a));
-   CHECK(murmur_oauth_store_load(1, &out) && strcmp(out.session, "refresh-AAAA") == 0);
+   CHECK(murmur_oauth_store_save(&a));
+   CHECK(murmur_oauth_store_load(&out) && strcmp(out.session, "refresh-AAAA") == 0);
 
    /* Damage reads as nothing, and leaves nothing behind in `out`. */
    const size_t n = slurp(dat, new_file, sizeof(new_file));
    spit(dat, new_file, n - 3);
    remove(tmp);
-   CHECK(!murmur_oauth_store_load(1, &out));
+   CHECK(!murmur_oauth_store_load(&out));
    CHECK(out.session[0] == '\0' && out.did[0] == '\0');
 
    /* A field with no room for its terminator is refused, not clipped. */
    static murmur_oauth_record full;
    full = a;
    memset(full.session, 'x', sizeof(full.session));
-   CHECK(!murmur_oauth_store_save(1, &full));
+   CHECK(!murmur_oauth_store_save(&full));
 
-   CHECK(murmur_oauth_store_clear(1));
+   CHECK(murmur_oauth_store_clear());
    CHECK(slurp(dat, old_file, 1) == 0 && slurp(key, old_file, 1) == 0);
 }
 
@@ -650,12 +668,13 @@ press(murmur_button button)
 static void
 test_session(const char *root)
 {
+   CHECK(murmur_userdata_init(1) == MURMUR_USERDATA_READY);
    printf("- oauth through the session and sign-in screen\n");
 
    static const unsigned char SEED[64] = { 7, 1, 9 };
    CHECK(murmur_rng_init(SEED, sizeof(SEED)));
    murmur_test_set_user(1);
-   murmur_oauth_store_clear(1);
+   murmur_oauth_store_clear();
    murmur_session_store_clear();
 
    /* Without a backend there is no console OAuth at all. */
@@ -683,7 +702,7 @@ test_session(const char *root)
    CHECK(murmur_signin_update(&form, &back) == MURMUR_SIGNIN_STAY);
    CHECK(finished(&result) && !result.ok);
    CHECK(murmur_session_oauth_url()[0] == '\0');
-   CHECK(!murmur_oauth_store_exists(1));
+   CHECK(!murmur_oauth_store_exists());
 
    /* A opens the keyboard; the code typed there signs in. An app-password
     * session for the same account is retired. */
@@ -700,7 +719,7 @@ test_session(const char *root)
    CHECK(finished(&result) && result.ok && result.kind == MURMUR_JOB_OAUTH_CONSOLE);
    CHECK(murmur_session_state() == MURMUR_AUTH_SIGNED_IN);
    CHECK(strcmp(murmur_session_handle(), "tester.example.com") == 0);
-   CHECK(murmur_oauth_store_exists(1));
+   CHECK(murmur_oauth_store_exists());
    CHECK(!murmur_session_store_exists());
    murmur_input nothing;
    memset(&nothing, 0, sizeof(nothing));
@@ -715,34 +734,75 @@ test_session(const char *root)
    CHECK(murmur_session_begin_resume());
    CHECK(finished(&result) && result.ok);
    murmur_oauth_record out;
-   CHECK(murmur_oauth_store_load(1, &out) && strcmp(out.session, "refresh-2") == 0);
+   CHECK(murmur_oauth_store_load(&out) && strcmp(out.session, "refresh-2") == 0);
 
    CHECK(murmur_session_begin_logout());
    CHECK(finished(&result) && result.ok && result.message[0] == '\0');
-   CHECK(fake.revokes == 1 && !murmur_oauth_store_exists(1));
+   CHECK(fake.revokes == 1 && !murmur_oauth_store_exists());
    CHECK(murmur_session_state() == MURMUR_AUTH_SIGNED_OUT);
 
    /* An unreachable server keeps the session; a refusal ends it. */
    fake.rotate = false;
    out = record_for("refresh-1");
-   CHECK(murmur_oauth_store_save(1, &out));
+   CHECK(murmur_oauth_store_save(&out));
    fake.open = MURMUR_OAUTH_UNREACHABLE;
    CHECK(murmur_session_begin_resume());
-   CHECK(finished(&result) && !result.ok && murmur_oauth_store_exists(1));
+   CHECK(finished(&result) && !result.ok && murmur_oauth_store_exists());
    fake.open = MURMUR_OAUTH_REJECTED;
    CHECK(murmur_session_begin_resume());
-   CHECK(finished(&result) && !result.ok && !murmur_oauth_store_exists(1));
+   CHECK(finished(&result) && !result.ok && !murmur_oauth_store_exists());
 
    /* Signing out clears the card even when revocation fails, and says so. */
    fake.revoke = MURMUR_OAUTH_UNREACHABLE;
-   CHECK(murmur_oauth_store_save(1, &out));
+   CHECK(murmur_oauth_store_save(&out));
    CHECK(murmur_session_begin_logout());
    CHECK(finished(&result) && result.message[0] != '\0');
-   CHECK(!murmur_oauth_store_exists(1));
+   CHECK(!murmur_oauth_store_exists());
+
+   char stuck[512];
+   CHECK(murmur_user_path(stuck, sizeof(stuck), "oauth.dat"));
+   for (int revocable = 0; revocable < 2; revocable++) {
+      fake.revoke = revocable ? MURMUR_OAUTH_OK : MURMUR_OAUTH_UNREACHABLE;
+      CHECK(murmur_oauth_store_save(&out));
+      CHECK(chmod(stuck, 0400) == 0);
+      CHECK(murmur_session_begin_logout());
+      CHECK(finished(&result));
+      CHECK(strstr(result.message, "could not be erased") != NULL);
+      CHECK((strstr(result.message, "did not confirm") != NULL) == !revocable);
+      CHECK(chmod(stuck, 0600) == 0);
+      CHECK(murmur_oauth_store_clear());
+   }
+
+   /* One that will not even open is not taken for gone. */
+   CHECK(murmur_oauth_store_save(&out));
+   CHECK(chmod(stuck, 0000) == 0);
+   CHECK(!murmur_oauth_store_exists());
+   CHECK(murmur_session_begin_logout());
+   CHECK(finished(&result) && strstr(result.message, "could not be erased") != NULL);
+   CHECK(chmod(stuck, 0600) == 0);
+   CHECK(murmur_oauth_store_clear());
+
+   /* Both stores stuck: said once. */
+   murmur_stored_session both;
+   memset(&both, 0, sizeof(both));
+   snprintf(both.did, sizeof(both.did), "did:plc:tester");
+   CHECK(murmur_session_store_save(&both));
+   CHECK(murmur_oauth_store_save(&out));
+   char password[512];
+   CHECK(murmur_user_path(password, sizeof(password), "session.dat"));
+   CHECK(chmod(stuck, 0400) == 0 && chmod(password, 0400) == 0);
+   CHECK(murmur_session_begin_logout());
+   CHECK(finished(&result));
+   const char *first = strstr(result.message, "could not be erased");
+   CHECK(first && !strstr(first + 1, "could not be erased"));
+   CHECK(chmod(stuck, 0600) == 0 && chmod(password, 0600) == 0);
+   CHECK(murmur_oauth_store_clear());
+   murmur_session_store_clear();
+   fake.revoke = MURMUR_OAUTH_UNREACHABLE;
 
    /* A second sign-in revokes the session it replaces. */
    fake_reset();
-   CHECK(murmur_oauth_store_save(1, &out));
+   CHECK(murmur_oauth_store_save(&out));
    CHECK(murmur_session_begin_console_oauth("tester.example.com"));
    CHECK(waiting());
    murmur_session_oauth_submit_code(MANUAL);
@@ -754,7 +814,7 @@ test_session(const char *root)
    CHECK(murmur_session_store_save(&legacy));
    CHECK(murmur_session_begin_logout());
    CHECK(finished(&result) && result.ok);
-   CHECK(!murmur_oauth_store_exists(1) && murmur_session_store_exists());
+   CHECK(!murmur_oauth_store_exists() && murmur_session_store_exists());
    /* Signing out of the password session then removes it. */
    CHECK(murmur_session_begin_logout());
    CHECK(finished(&result) && !murmur_session_store_exists());
@@ -780,27 +840,36 @@ test_session(const char *root)
    CHECK(murmur_userdata_init(1) == MURMUR_USERDATA_READY);
 
    /* A file that cannot be read is kept for another try. */
-   CHECK(murmur_oauth_store_save(1, &out));
+   CHECK(murmur_oauth_store_save(&out));
    char dat[512];
-   file_path(dat, sizeof(dat), root, "oauth-00000001.dat");
+   CHECK(murmur_user_path(dat, sizeof(dat), "oauth.dat"));
    spit(dat, (const unsigned char *) "damaged", 7);
    CHECK(murmur_session_begin_resume());
-   CHECK(finished(&result) && !result.ok && murmur_oauth_store_exists(1));
-   murmur_oauth_store_clear(1);
+   CHECK(finished(&result) && !result.ok && murmur_oauth_store_exists());
+   murmur_oauth_store_clear();
 
    /* An unknown Wii U user gets no OAuth session. */
    murmur_session_shutdown();
    murmur_test_set_user(0);
+   CHECK(murmur_userdata_init(0) == MURMUR_USERDATA_NO_USER);
    murmur_session_init();
    CHECK(!murmur_session_console_oauth_available());
    murmur_session_shutdown();
    murmur_test_set_user(1);
    murmur_session_init();
+   /* Named, but with no folder: not offered, since saving would fail. */
+   CHECK(!murmur_session_console_oauth_available());
+   CHECK(murmur_userdata_init(1) == MURMUR_USERDATA_READY);
+   CHECK(murmur_session_console_oauth_available());
 
    /* Another user's session is not theirs to resume or revoke. */
-   CHECK(murmur_oauth_store_save(2, &out));
+   CHECK(murmur_userdata_init(2) == MURMUR_USERDATA_READY);
+   CHECK(murmur_oauth_store_save(&out));
+   CHECK(murmur_userdata_init(1) == MURMUR_USERDATA_READY);
    CHECK(!murmur_session_has_saved());
-   murmur_oauth_store_clear(2);
+   CHECK(murmur_userdata_init(2) == MURMUR_USERDATA_READY);
+   CHECK(murmur_oauth_store_clear());
+   CHECK(murmur_userdata_init(1) == MURMUR_USERDATA_READY);
    murmur_session_store_clear();
 
    murmur_session_shutdown();

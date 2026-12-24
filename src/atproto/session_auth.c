@@ -114,12 +114,15 @@ murmur_session_run_login(const murmur_job_input *in, murmur_job_result *r, murmu
    }
 
    /* Or the next start would resume it instead. */
-   const bool revoked = murmur_session_forget_oauth();
+   bool erased = true;
+   const bool revoked = murmur_session_forget_oauth(&erased);
    if (!murmur_session_publish()) {
       /* Signed in, but the credentials will not outlive this run. Worth saying
        * out loud rather than silently making the user retype next boot. */
       murmur_session_set_message(r, "Signed in, but the session could not be saved to the SD "
                      "card — you will need to sign in again next time.");
+   } else if (!erased) {
+      murmur_session_set_message(r, "Signed in. %s", MURMUR_NOT_ERASED);
    } else if (!revoked) {
       murmur_session_set_message(r, "Signed in. Your earlier session was not revoked: remove "
                                     "it in your account settings.");
@@ -241,11 +244,14 @@ murmur_session_run_oauth(const murmur_job_input *in, murmur_job_result *r, murmu
       murmur_session_set_message(r, "The OAuth node returned an unusable session.");
       return;
    }
-   const bool revoked = murmur_session_forget_oauth();
+   bool erased = true;
+   const bool revoked = murmur_session_forget_oauth(&erased);
    murmur_session_publish();
    *state = MURMUR_AUTH_SIGNED_IN;
    r->ok = true;
-   if (!revoked) {
+   if (!erased) {
+      murmur_session_set_message(r, "Signed in. %s", MURMUR_NOT_ERASED);
+   } else if (!revoked) {
       murmur_session_set_message(r, "Signed in. Your earlier session was not revoked: remove "
                                     "it in your account settings.");
    }

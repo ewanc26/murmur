@@ -27,11 +27,14 @@ say_left(murmur_job_result *r, murmur_sign_out_result signed_out)
          left = "An older sign-in on the card could not be locked and may come back: see the README.";
          break;
       case MURMUR_SIGN_OUT_FAILED:
-         left = "A saved sign-in could not be erased from the SD card and may come back: see the README.";
+         left = MURMUR_NOT_ERASED;
          break;
       case MURMUR_SIGN_OUT_DONE:
       default:
          return;
+   }
+   if (strstr(r->message, left)) {
+      return; /* said already, for the OAuth session */
    }
    char said[sizeof(r->message)];
    snprintf(said, sizeof(said), "%s", r->message[0] ? r->message : "Signed out.");
@@ -73,7 +76,10 @@ murmur_session_configure_oauth(void)
 static const murmur_oauth_port *
 usable_port(void)
 {
-   return g_session.oauth_ready && g_session.user != 0 ? murmur_oauth_port_get() : NULL;
+   /* Without a folder the sign-in would fail at the last step, on saving. */
+   return g_session.oauth_ready && g_session.user != 0 &&
+          murmur_userdata_status() == MURMUR_USERDATA_READY
+             ? murmur_oauth_port_get() : NULL;
 }
 
 bool
@@ -260,7 +266,7 @@ static bool
 persist(const murmur_oauth_record *record, void *userdata)
 {
    (void) userdata;
-   return murmur_oauth_store_save(g_session.user, record);
+   return murmur_oauth_store_save(record);
 }
 
 /* Build the agent for `record` and publish who is signed in. */
@@ -343,8 +349,8 @@ murmur_session_run_console_oauth(const murmur_job_input *in, murmur_job_result *
    if (st == MURMUR_OAUTH_OK) {
       /* An earlier session this user still has would be overwritten and left
        * live on the server: revoke it first. */
-      const bool revoked = murmur_session_forget_oauth();
-      if (!murmur_oauth_store_save(g_session.user, record)) {
+      const bool revoked = murmur_session_forget_oauth(NULL); /* overwritten below */
+      if (!murmur_oauth_store_save(record)) {
          /* Without a saved token the first refresh would fail part way. */
          port->revoke(record);
          murmur_session_set_message(r, "The session could not be saved to the SD card.");
@@ -382,13 +388,13 @@ bool
 murmur_session_resume_oauth(murmur_job_result *r, murmur_auth_state *state)
 {
    const murmur_oauth_port *port = usable_port();
-   if (!port || !murmur_oauth_store_exists(g_session.user)) {
+   if (!port || !murmur_oauth_store_exists()) {
       return false;
    }
    murmur_oauth_record *record = calloc(1, sizeof(*record));
    if (!record) {
       murmur_session_set_message(r, "Out of memory.");
-   } else if (!murmur_oauth_store_load(g_session.user, record)) {
+   } else if (!murmur_oauth_store_load(record)) {
       /* It may be one bad read of the card, so keep it. Signing in replaces it. */
       murmur_session_set_message(r, "The saved session could not be read. Restart Murmur, "
                                     "or sign in again.");
@@ -400,7 +406,7 @@ murmur_session_resume_oauth(murmur_job_result *r, murmur_auth_state *state)
             break;
          case MURMUR_OAUTH_REJECTED:
             /* Only the server refusing the grant ends a session. */
-            murmur_oauth_store_clear(g_session.user);
+            murmur_oauth_store_clear();
             murmur_session_set_message(r, "Your sign-in has expired. Sign in again.");
             break;
          default:
@@ -417,22 +423,26 @@ murmur_session_resume_oauth(murmur_job_result *r, murmur_auth_state *state)
 }
 
 bool
-murmur_session_forget_oauth(void)
+murmur_session_forget_oauth(bool *erased)
 {
-   if (!murmur_oauth_store_exists(g_session.user)) {
-      return true;
+   bool revoked = true;
+   if (murmur_oauth_store_exists()) {
+      revoked = false;
+      const murmur_oauth_port *port = usable_port();
+      murmur_oauth_record *record = calloc(1, sizeof(*record));
+      if (port && record && murmur_oauth_store_load(record)) {
+         revoked = port->revoke(record) == MURMUR_OAUTH_OK;
+      }
+      if (record) {
+         wipe(record, sizeof(*record));
+         free(record);
+      }
    }
-   bool revoked = false;
-   const murmur_oauth_port *port = usable_port();
-   murmur_oauth_record *record = calloc(1, sizeof(*record));
-   if (port && record && murmur_oauth_store_load(g_session.user, record)) {
-      revoked = port->revoke(record) == MURMUR_OAUTH_OK;
+   /* Whatever the server said, the card forgets. Tried even when nothing
+    * opened, since a file that will not open is still there. */
+   const bool cleared = murmur_oauth_store_clear();
+   if (erased) {
+      *erased = cleared;
    }
-   if (record) {
-      wipe(record, sizeof(*record));
-      free(record);
-   }
-   /* Whatever the server said, the card forgets. */
-   murmur_oauth_store_clear(g_session.user);
    return revoked;
 }

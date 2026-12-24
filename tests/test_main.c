@@ -2567,6 +2567,68 @@ test_userdata_takeover_ends(const char *root)
 }
 
 static void
+test_userdata_oauth_session(const char *root)
+{
+   s_current = ("per-user storage: an OAuth session counts as this user's sign-in");
+   char dir[512];
+
+   /* One already saved stands: the older app password does not move in. */
+   fresh_userdata_root(root, "oauth-own", dir, sizeof(dir));
+   make_older_signin(dir, "older.test");
+   s_refuse_name = "device.key";
+   murmur_userdata_set_rename_for_test(refusing_rename);
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   murmur_userdata_set_rename_for_test(NULL);
+   put_file(dir, "users/0/oauth.dat", "a saved session");
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(!murmur_session_store_exists());
+   CHECK(have_file(dir, "session.dat"));
+
+   /* A first save cut short is not one. */
+   fresh_userdata_root(root, "oauth-half", dir, sizeof(dir));
+   make_older_signin(dir, "older.test");
+   murmur_userdata_set_rename_for_test(refusing_rename);
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   murmur_userdata_set_rename_for_test(NULL);
+   put_file(dir, "users/0/oauth.tmp", "half a session");
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(signed_in_as("older.test"));
+
+   /* A folder holding only an OAuth session is not handed to someone else. */
+   const char *const names[] = { "oauth.dat", "oauth.tmp", "oauth.key" };
+   for (int i = 0; i < 3; i++) {
+      fresh_userdata_root(root, names[i], dir, sizeof(dir));
+      char path[1024];
+      snprintf(path, sizeof(path), "%s/users", dir);
+      CHECK(mkdir(path, 0777) == 0);
+      snprintf(path, sizeof(path), "%s/users/0", dir);
+      CHECK(mkdir(path, 0777) == 0);
+      char rel[64];
+      snprintf(rel, sizeof(rel), "users/0/%s", names[i]);
+      put_file(dir, rel, "somebody's");
+      CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+      CHECK(murmur_userdata_profile() == 1);
+   }
+}
+
+static void
+test_userdata_no_user_is_quiet(const char *root)
+{
+   s_current = ("per-user storage: no user is not warned about on every request");
+   char dir[512];
+   fresh_userdata_root(root, "quiet", dir, sizeof(dir));
+   CHECK(murmur_userdata_init(0) == MURMUR_USERDATA_NO_USER);
+   murmur_stored_session s;
+   fill_session(&s);
+   murmur_test_log_capture_start();
+   CHECK(!murmur_session_store_save(&s));
+   CHECK(!murmur_session_store_load(&s));
+   (void) murmur_session_store_clear();
+   const char *log = murmur_test_log_capture_stop();
+   CHECK(strstr(log, "no per-user storage") == NULL);
+}
+
+static void
 test_userdata(const char *root)
 {
    test_userdata_users_are_separate(root);
@@ -2580,6 +2642,8 @@ test_userdata(const char *root)
    test_userdata_automatic_failure_leaves_older(root);
    test_userdata_signout_cannot_resurrect(root);
    test_userdata_takeover_ends(root);
+   test_userdata_oauth_session(root);
+   test_userdata_no_user_is_quiet(root);
    test_userdata_signout_older_only(root);
 
    /* Back to the directory and user the other tests use. */

@@ -135,8 +135,8 @@ replaced or signed out of, if it is still on the card. Leave
 `legacy-signin-over` where it is.
 
 If signing out says a sign-in could not be erased, turn the console off and
-delete `session.dat`, `session.dat.tmp` and `device.key` from
-`sd:/wiiu/apps/murmur/users/<n>/`, where `<n>` is the number on the Profile row in
+delete `session.dat`, `session.dat.tmp`, `device.key`, `oauth.dat`, `oauth.tmp` and
+`oauth.key` from `sd:/wiiu/apps/murmur/users/<n>/`, where `<n>` is the number on the Profile row in
 Diagnostics. Delete them from `sd:/wiiu/apps/murmur/` too, unless someone has used
 an older version since the upgrade, because those files may then be theirs.
 
