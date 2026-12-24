@@ -187,6 +187,10 @@ Consequences to design around:
 - **Cobalt now requires a Wolfram with `wf_xrpc_client_set_tls_rng()`.** An older checkout will fail to compile rather than silently building without the fix, which is the right way round.
 - **Worth reporting upstream.** The poll affects every Wii U homebrew using mbedTLS, not just Cobalt. No devkitPro issue for it was found. An honest upstream fix may have to be "fail" rather than "return tick bytes", since no PowerPC-reachable hardware RNG is documented for this console — IOSU gatekeeps the crypto hardware. Note that is *not found*, not *proven absent*; the WiiUBrew `/dev/crypto` page could not be read while checking.
 
+### Memory is measured, not assumed
+
+`util/memreport.c` is Cobalt's memory report without its allocation-failure hooks; `util/heap.c` reads the numbers and is console-only, so the host tests stand in for it. WUT gives newlib's malloc one block of MEM2 at start-up, so the figures come from `mallinfo` and that block's size, not from the system heap's free space. Murmur logs them at start-up, once a minute and at shutdown, and samples once a second while Diagnostics is open. The peak is the most seen by any sample, not a true high-water mark. None of the figures has been checked on a console.
+
 ### Font
 
 `romfs/font.ttf` is **M PLUS Rounded 1c Medium** (OFL-1.1, text in `romfs/OFL.txt`): a rounded face close to the Wii U menu's, with Japanese built in. Murmur uses bundled fonts only, never the console's system fonts. `romfs/fallback.ttf` is Noto Emoji (monochrome, OFL-1.1) and covers codepoints it lacks (emoji); see `romfs/FONTS.md`.

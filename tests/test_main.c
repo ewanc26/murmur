@@ -28,6 +28,8 @@
 #include "util/clock.h"
 #include "util/entropy.h"
 #include "util/entropy_gather.h"
+#include "util/heap.h"
+#include "util/memreport.h"
 #include "util/paths.h"
 #include "util/rng.h"
 
@@ -45,6 +47,7 @@
 
 void murmur_test_set_root(const char *path);
 void murmur_test_log_verbose(int on);
+void murmur_test_set_heap(const murmur_heap_numbers *numbers);
 
 static int s_checks = 0;
 static int s_failures = 0;
@@ -1813,6 +1816,72 @@ test_colibri_cache(void)
    CHECK(murmur_colibri_cache_hash("a") != murmur_colibri_cache_hash("b"));
 }
 
+static void
+test_memreport(void)
+{
+   s_current = "memory report";
+   const size_t mib = 1024u * 1024u;
+
+   murmur_mem_sample s;
+   char line[160];
+   murmur_test_set_heap(NULL);
+   CHECK(!murmur_mem_sample_now(&s));
+   CHECK(murmur_mem_sample_cached(1000u) == NULL);
+   murmur_mem_format(NULL, line, sizeof(line));
+   CHECK(strcmp(line, "unavailable") == 0);
+
+   murmur_heap_numbers n;
+   memset(&n, 0, sizeof(n));
+   n.capacity = 512u * mib;
+   n.claimed = 64u * mib;
+   n.in_use = 48u * mib + mib / 2;
+   n.free_in_claimed = 15u * mib + mib / 2;
+   n.top_chunk = 4u * mib;
+   murmur_test_set_heap(&n);
+   CHECK(murmur_mem_sample_now(&s));
+   CHECK(s.used == n.in_use);
+   CHECK(s.free == n.capacity - n.in_use);
+   /* The free run at the end plus what malloc has not claimed, less slack. */
+   CHECK(s.block == n.capacity - n.claimed + n.top_chunk - 8u * 1024u);
+   murmur_mem_format(&s, line, sizeof(line));
+   CHECK(strcmp(line, "used 48.5, free 463.5, block >= 451.9, peak 48.5 MiB") == 0);
+
+   /* The peak stays when use falls. */
+   n.in_use = 8u * mib;
+   murmur_test_set_heap(&n);
+   CHECK(murmur_mem_sample_now(&s));
+   CHECK(s.peak_used == 48u * mib + mib / 2);
+
+   /* With no arena size, only what malloc holds can be spoken for. */
+   n.capacity = 0;
+   n.top_chunk = 0;
+   murmur_test_set_heap(&n);
+   CHECK(murmur_mem_sample_now(&s));
+   CHECK(s.capacity == 0);
+   CHECK(s.free == n.free_in_claimed);
+   CHECK(s.block == 0);
+   murmur_mem_format(&s, line, sizeof(line));
+   CHECK(strstr(line, "(claimed only)") != NULL);
+
+   /* A nonsense size is treated as unknown rather than wrapping round. */
+   n.capacity = mib;
+   murmur_test_set_heap(&n);
+   CHECK(murmur_mem_sample_now(&s));
+   CHECK(s.capacity == 0);
+
+   /* The cache holds for a second, then looks again. */
+   const murmur_mem_sample *c = murmur_mem_sample_cached(5000u);
+   CHECK(c && c->used == 8u * mib);
+   n.in_use = 9u * mib;
+   murmur_test_set_heap(&n);
+   c = murmur_mem_sample_cached(5999u);
+   CHECK(c && c->used == 8u * mib);
+   c = murmur_mem_sample_cached(6000u);
+   CHECK(c && c->used == 9u * mib);
+
+   murmur_test_set_heap(NULL);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1864,6 +1933,7 @@ main(int argc, char **argv)
    test_colibri_grouping();
    test_colibri_send_body();
    test_colibri_cache();
+   test_memreport();
    murmur_test_oauth(root, &s_checks, &s_failures);
 
    printf("\n%d checks, %d failures\n", s_checks, s_failures);

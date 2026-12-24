@@ -49,7 +49,7 @@ treat every network flow below as written, not as working.
 - TV + GamePad and Off-TV Play, with the D-pad, either stick and touch
 - Spaces, channels and the recent messages of each channel kept on the SD card,
   so a screen shows what it had last time while it fetches
-- Diagnostics covering paths, networking, TLS, Wolfram and session state
+- Diagnostics covering paths, networking, TLS, Wolfram, session state and memory use
 
 ### Not in 0.1
 

@@ -127,4 +127,6 @@ Only the most recent messages are held; Murmur does not page further back in 0.1
 
 ![Diagnostics on the GamePad](mockups/diagnostics-drc.png)
 
-Paths, network state, library versions, the trust store, Wolfram, whether sign-in is available (a missing entropy seed shows here), the network worker, the Colibri AppView Murmur asks, and the session, one per row. Anything that would stop Murmur working is shown in red. If something will not connect, this is the screen to look at, and the one to photograph for an issue.
+Paths, network state, library versions, the trust store, Wolfram, whether sign-in is available (a missing entropy seed shows here), the network worker, the Colibri AppView Murmur asks, the session, and memory in use, one per row. Anything that would stop Murmur working is shown in red. If something will not connect, this is the screen to look at, and the one to photograph for an issue.
+
+Memory shows what is in use and free, the size of one block sure to fit, and the most seen in use. The log records the same at start-up, once a minute and at shutdown, so after a long scroll open this screen or read the log.

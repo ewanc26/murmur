@@ -8,6 +8,7 @@
  * the rest on a build machine.
  */
 
+#include "util/heap.h"
 #include "util/log.h"
 #include "util/paths.h"
 #include "util/user.h"
@@ -144,4 +145,27 @@ murmur_user_persistent_id(void)
 {
    s_user_reads++;
    return s_user;
+}
+
+/* The console's memory numbers: whatever a test sets, otherwise none. */
+static murmur_heap_numbers s_heap;
+static bool s_have_heap = false;
+
+void
+murmur_test_set_heap(const murmur_heap_numbers *numbers)
+{
+   s_have_heap = numbers != NULL;
+   if (numbers) {
+      s_heap = *numbers;
+   }
+}
+
+bool
+murmur_heap_read(murmur_heap_numbers *out)
+{
+   if (!s_have_heap || !out) {
+      return false;
+   }
+   *out = s_heap;
+   return true;
 }
