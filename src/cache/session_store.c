@@ -180,11 +180,11 @@ murmur_store_key(const char *path, unsigned char key[DEVICE_KEY_SIZE], bool crea
 
 /* Load the per-installation key, creating it on first use. */
 static bool
-device_key(unsigned char key[DEVICE_KEY_SIZE])
+device_key(unsigned char key[DEVICE_KEY_SIZE], bool create)
 {
    char path[MURMUR_PATH_MAX];
    return data_file(path, sizeof(path), DEVICE_KEY_FILE) &&
-          murmur_store_key(path, key, true);
+          murmur_store_key(path, key, create);
 }
 
 /* --- payload codec --- */
@@ -322,7 +322,7 @@ murmur_session_store_save(const murmur_stored_session *session)
    }
 
    unsigned char key[DEVICE_KEY_SIZE];
-   if (!device_key(key)) {
+   if (!device_key(key, true)) {
       return false;
    }
 
@@ -440,7 +440,7 @@ murmur_session_store_load(murmur_stored_session *out)
    }
 
    unsigned char key[DEVICE_KEY_SIZE];
-   if (!device_key(key)) {
+   if (!device_key(key, false)) {
       goto done;
    }
 
@@ -526,8 +526,10 @@ murmur_store_shred(const char *path)
    return remove(path) == 0;
 }
 
-bool
-murmur_session_store_clear(void)
+/* This user's own files. `keep_key` leaves device.key for an older session
+ * that only it can open. */
+static bool
+clear_own(bool keep_key)
 {
    char session_path[MURMUR_PATH_MAX];
    char key_path[MURMUR_PATH_MAX];
@@ -539,17 +541,44 @@ murmur_session_store_clear(void)
 
    /* Order matters only for the log message; both are gone either way. */
    bool ok = murmur_store_shred(session_path);
-   ok = murmur_store_shred(key_path) && ok;
-
-   /* An older build's copy that is still waiting to be adopted would be moved
-    * in on a later boot and sign this user back in. */
-   if (murmur_userdata_adoption_pending() &&
-       murmur_data_path(session_path, sizeof(session_path), SESSION_FILE) &&
-       murmur_data_path(key_path, sizeof(key_path), DEVICE_KEY_FILE)) {
-      ok = murmur_store_shred(session_path) && ok;
-      ok = murmur_store_shred(key_path) && ok;
-   }
+   ok = (keep_key || murmur_store_shred(key_path)) && ok;
 
    MURMUR_LOGI("session store: cleared (%s)", ok ? "ok" : "with errors");
    return ok;
+}
+
+bool
+murmur_session_store_clear(void)
+{
+   return clear_own(murmur_userdata_key_seals_legacy());
+}
+
+murmur_sign_out_result
+murmur_session_store_sign_out(void)
+{
+   /* With no folder nothing was read or saved, so there is nothing to wipe. */
+   if (murmur_userdata_status() != MURMUR_USERDATA_READY) {
+      return MURMUR_SIGN_OUT_DONE;
+   }
+   const murmur_legacy_signin legacy = murmur_userdata_legacy_sign_out();
+   bool ok = clear_own(legacy != MURMUR_LEGACY_OWNED &&
+                       murmur_userdata_key_seals_legacy());
+
+   if (legacy == MURMUR_LEGACY_OWNED) {
+      static const char *const NAMES[] = { SESSION_FILE, SESSION_FILE ".tmp",
+                                           DEVICE_KEY_FILE };
+      char path[MURMUR_PATH_MAX];
+      for (size_t i = 0; i < sizeof(NAMES) / sizeof(NAMES[0]); i++) {
+         ok = murmur_data_path(path, sizeof(path), NAMES[i]) && murmur_store_shred(path) && ok;
+      }
+   }
+   murmur_userdata_refresh_held();
+
+   if (legacy == MURMUR_LEGACY_UNSAFE) {
+      return MURMUR_SIGN_OUT_LEGACY_UNSAFE;
+   }
+   if (!ok) {
+      return MURMUR_SIGN_OUT_FAILED;
+   }
+   return legacy == MURMUR_LEGACY_HELD ? MURMUR_SIGN_OUT_LEGACY_HELD : MURMUR_SIGN_OUT_DONE;
 }

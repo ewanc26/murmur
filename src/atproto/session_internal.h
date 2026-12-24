@@ -137,7 +137,7 @@ bool murmur_session_forget_oauth(void);
 void murmur_session_configure_oauth(void);
 /* Sign-out's half for the app-password store: from an OAuth session, another
  * account's saved password session is left alone. */
-void murmur_session_clear_password_store(void);
+void murmur_session_clear_password_store(murmur_job_result *r);
 
 /* Core, for the runners. */
 void murmur_session_set_message(murmur_job_result *r, const char *fmt, ...)

@@ -12,8 +12,33 @@ wipe(void *p, size_t n)
    while (n--) *q++ = 0;
 }
 
+/* The user asked to sign out. Anything left behind is said, after whatever
+ * the message already says. */
+static void
+sign_out_store(murmur_job_result *r)
+{
+   const char *left = NULL;
+   switch (murmur_session_store_sign_out()) {
+      case MURMUR_SIGN_OUT_LEGACY_HELD:
+         left = "An older sign-in on the card was left: its owner could not be checked.";
+         break;
+      case MURMUR_SIGN_OUT_LEGACY_UNSAFE:
+         left = "An older sign-in on the card could not be locked and may come back: see the README.";
+         break;
+      case MURMUR_SIGN_OUT_FAILED:
+         left = "The saved sign-in could not be erased from the SD card.";
+         break;
+      case MURMUR_SIGN_OUT_DONE:
+      default:
+         return;
+   }
+   char said[sizeof(r->message)];
+   snprintf(said, sizeof(said), "%s", r->message[0] ? r->message : "Signed out.");
+   murmur_session_set_message(r, "%s %s", said, left);
+}
+
 void
-murmur_session_clear_password_store(void)
+murmur_session_clear_password_store(murmur_job_result *r)
 {
    if (g_session.oauth_active) {
       murmur_stored_session saved;
@@ -24,7 +49,7 @@ murmur_session_clear_password_store(void)
          return;
       }
    }
-   murmur_session_store_clear();
+   sign_out_store(r);
 }
 
 /* --- what the screen shows and sends --- */

@@ -347,7 +347,7 @@ murmur_session_run_logout(murmur_job_result *r, murmur_auth_state *state)
                      (int) status);
       }
    }
-   murmur_session_clear_password_store(); /* reads oauth_active: before teardown */
+   murmur_session_clear_password_store(r); /* reads oauth_active: before teardown */
    murmur_session_teardown_agent();
    murmur_colibri_cache_clear();
 

@@ -47,7 +47,9 @@ murmur_app_draw_diagnostics(murmur_app *app, murmur_render *r, murmur_surface_id
    ROW("Data", !murmur_data_root(), "%s", murmur_data_root() ? murmur_data_root() : "NOT FOUND");
    /* Murmur's own directory number, never the console's user ID. */
    if (murmur_userdata_status() == MURMUR_USERDATA_READY) {
-      ROW("Profile", false, "users/%d", murmur_userdata_profile());
+      const bool held = murmur_userdata_legacy_held();
+      ROW("Profile", held, "users/%d%s", murmur_userdata_profile(),
+          held ? " - older sign-in held" : "");
    } else {
       ROW("Profile", true, "%s - sign-in is not saved",
           murmur_userdata_status() == MURMUR_USERDATA_NO_STORAGE
