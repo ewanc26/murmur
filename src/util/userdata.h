@@ -8,8 +8,9 @@
  * app-password sign-in and its device key) lives under users/<n>/ in the data
  * directory. The entropy seed and the log are the installation's and stay
  * beside it, as does the channel cache, which is keyed by account. The OAuth
- * store keeps its own per-user files (cache/oauth_store.h). The seed in particular must never be copied per user, because two
- * generators started from one seed produce the same output.
+ * store keeps its files in the same folder (cache/oauth_store.h). The seed in
+ * particular must never be copied per user, because two generators started from
+ * one seed produce the same output.
  *
  * The directory number is Murmur's own. The console's user ID is written only
  * into the small owner file inside that directory, so no path, log line or

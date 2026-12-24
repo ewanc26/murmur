@@ -24,7 +24,7 @@ bool murmur_oauth_store_save(const murmur_oauth_record *record);
  * False, with `out` zeroed, when there is nothing readable. */
 bool murmur_oauth_store_load(murmur_oauth_record *out);
 bool murmur_oauth_store_exists(void);
-/* Overwrite and remove. False if something may still be on the card. */
+/* Overwrite and remove. False if a session file may still be on the card. */
 bool murmur_oauth_store_clear(void);
 
 #ifdef __cplusplus

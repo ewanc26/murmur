@@ -26,6 +26,8 @@
 void murmur_test_set_root(const char *path);
 void murmur_test_set_user(uint32_t user);
 int murmur_test_user_reads(void);
+void murmur_session_say_signed_in(murmur_job_result *r, bool saved, bool erased,
+                                  bool revoked);
 
 static int *s_checks;
 static int *s_failures;
@@ -779,6 +781,7 @@ test_session(const char *root)
    CHECK(!murmur_oauth_store_exists());
    CHECK(murmur_session_begin_logout());
    CHECK(finished(&result) && strstr(result.message, "could not be erased") != NULL);
+   CHECK(strstr(result.message, "did not confirm") != NULL);
    CHECK(chmod(stuck, 0600) == 0);
    CHECK(murmur_oauth_store_clear());
 
@@ -832,10 +835,59 @@ test_session(const char *root)
    CHECK(murmur_userdata_init(1) == MURMUR_USERDATA_READY);
    CHECK(murmur_session_begin_logout());
    CHECK(finished(&result) && result.ok);
-   CHECK(strstr(result.message, "Signed out. An older sign-in on the card was left") != NULL);
+   CHECK(strstr(result.message, "Signed out. An older sign-in was left on the card") != NULL);
    char older[600];
    file_path(older, sizeof(older), held, "session.dat");
    CHECK(access(older, F_OK) == 0);
+
+   /* Everything sign-out has to say, at once, arrives whole. */
+   char oauth_dat[512];
+   CHECK(murmur_user_path(oauth_dat, sizeof(oauth_dat), "oauth.dat"));
+   for (int unmarked = 0; unmarked < 2; unmarked++) {
+      if (unmarked) {
+         char marks[1200];
+         snprintf(marks, sizeof(marks), "rm -rf '%s/users/legacy-quarantine' "
+                  "'%s/users/0/legacy-refused'", held, held);
+         CHECK(system(marks) == 0);
+         murmur_userdata_set_marks_fail_for_test(true);
+      }
+      fake.revoke = MURMUR_OAUTH_UNREACHABLE;
+      CHECK(murmur_oauth_store_save(&out));
+      CHECK(chmod(oauth_dat, 0400) == 0);
+      CHECK(murmur_session_begin_logout());
+      CHECK(finished(&result));
+      CHECK(strstr(result.message, "did not confirm") != NULL);
+      CHECK(strstr(result.message, "could not be erased") != NULL);
+      CHECK(strstr(result.message, unmarked ? "may come back." : "card, unchecked.") != NULL);
+      CHECK(chmod(oauth_dat, 0600) == 0);
+      CHECK(murmur_oauth_store_clear());
+   }
+   murmur_userdata_set_marks_fail_for_test(false);
+   fake.revoke = MURMUR_OAUTH_UNREACHABLE;
+
+   /* A key that will not erase signs nobody in, so it is not reported. */
+   char oauth_key[512];
+   CHECK(murmur_user_path(oauth_key, sizeof(oauth_key), "oauth.key"));
+   CHECK(murmur_oauth_store_save(&out));
+   CHECK(chmod(oauth_key, 0400) == 0);
+   CHECK(murmur_oauth_store_clear());
+   CHECK(!murmur_oauth_store_exists());
+   CHECK(chmod(oauth_key, 0600) == 0);
+
+   /* A password sign-in says every part that applies. */
+   for (int bits = 0; bits < 8; bits++) {
+      const bool saved = bits & 1, erased = bits & 2, revoked = bits & 4;
+      murmur_job_result said;
+      memset(&said, 0, sizeof(said));
+      murmur_session_say_signed_in(&said, saved, erased, revoked);
+      CHECK((strstr(said.message, "could not be saved") != NULL) == !saved);
+      CHECK((strstr(said.message, "could not be erased") != NULL) == !erased);
+      CHECK((said.message[0] == '\0') == (saved && erased && revoked));
+      CHECK(strlen(said.message) < sizeof(said.message) - 1);
+      if (saved && !revoked) {
+         CHECK(strstr(said.message, "not revoked") != NULL);
+      }
+   }
    murmur_test_set_root(root);
    CHECK(murmur_userdata_init(1) == MURMUR_USERDATA_READY);
 
