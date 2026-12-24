@@ -386,7 +386,7 @@ run_job(murmur_job_kind kind, const murmur_job_input *in, murmur_auth_state *sta
 #else
    (void) in;
    if (kind == MURMUR_JOB_LOGOUT) {
-      murmur_session_clear_password_store();
+      murmur_session_clear_password_store(&r);
       g_session.oauth_active = false;
       *state = MURMUR_AUTH_SIGNED_OUT;
       r.ok = true;

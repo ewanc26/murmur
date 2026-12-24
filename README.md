@@ -108,12 +108,31 @@ never shared between consoles, and Murmur rotates it on every start.
 Each Wii U user on a console has their own app-password sign-in, in
 `sd:/wiiu/apps/murmur/users/<n>/`. `<n>` is a number Murmur picks, not the
 console's user ID. The first user to start a version that does this takes over
-the sign-in an earlier version saved, so nobody is signed out. Start it as the
+the sign-in an earlier version saved, so they stay signed in. Start it as the
 user that sign-in belongs to. If Murmur cannot tell who is playing, it says so
 and neither loads nor saves a sign-in. Going back to an earlier version will
 look signed out. The channel cache is still shared, and is only read by the
 account that wrote it. None of this protects against someone who reads the SD
 card.
+
+### An older sign-in that was not used
+
+Murmur records on the SD card which Wii U user takes over the older files. If it
+cannot read or write that record, it does not guess: the older sign-in stays
+where it is, nobody is signed in with it, and signing out leaves it alone. The
+user who ran into this has to sign in again. Diagnostics shows
+`older sign-in held` on the Profile row.
+
+To bring it back by hand, sign out, turn the console off, and delete from
+`sd:/wiiu/apps/murmur/users/` the `legacy-quarantine` folder, the
+`<n>/legacy-refused` folder, and `legacy-claim` if it is damaged. Then start
+Murmur as the user the sign-in belongs to. To discard it instead, delete
+`session.dat`, `session.dat.tmp` and `device.key` from
+`sd:/wiiu/apps/murmur/`.
+
+A sign-in that an earlier version writes after the take-over, for example after
+going back to it, is not moved or wiped by later versions. Delete those files by
+hand if you no longer want them.
 
 ## Using
 

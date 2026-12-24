@@ -2030,7 +2030,7 @@ test_userdata_adopts_once(const char *root)
    CHECK(strstr(log, "8000abcd") == NULL);
    CHECK(strstr(log, "8000ABCD") == NULL);
    CHECK(strstr(log, "2147527629") == NULL);
-   CHECK(!murmur_userdata_adoption_pending());
+   CHECK(murmur_userdata_legacy_sign_out() == MURMUR_LEGACY_LEAVE);
 
    CHECK(have_file(dir, "users/0/session.dat"));
    CHECK(have_file(dir, "users/0/device.key"));
@@ -2076,7 +2076,8 @@ test_userdata_interrupted_adoption(const char *root)
    s_refuse_name = "device.key";
    murmur_userdata_set_rename_for_test(refusing_rename);
    CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
-   CHECK(murmur_userdata_adoption_pending());
+   CHECK(murmur_userdata_legacy_sign_out() == MURMUR_LEGACY_OWNED);
+   CHECK(!murmur_userdata_legacy_held());
    CHECK(have_file(dir, "device.key"));
    CHECK(have_file(dir, "session.dat"));
    CHECK(!have_file(dir, "users/0/session.dat"));
@@ -2084,16 +2085,17 @@ test_userdata_interrupted_adoption(const char *root)
 
    murmur_userdata_set_rename_for_test(NULL);
    CHECK(murmur_userdata_init(TEST_USER_B) == MURMUR_USERDATA_READY);
-   CHECK(!murmur_userdata_adoption_pending());
+   CHECK(murmur_userdata_legacy_sign_out() == MURMUR_LEGACY_LEAVE);
    CHECK(!murmur_session_store_exists());
    CHECK(have_file(dir, "session.dat"));
    CHECK(have_file(dir, "device.key"));
    /* B signing out must not touch what is waiting for A. */
-   CHECK(murmur_session_store_clear());
+   CHECK(murmur_session_store_sign_out() == MURMUR_SIGN_OUT_DONE);
    CHECK(have_file(dir, "session.dat"));
+   CHECK(have_file(dir, "device.key"));
 
    CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
-   CHECK(!murmur_userdata_adoption_pending());
+   CHECK(murmur_userdata_legacy_sign_out() == MURMUR_LEGACY_LEAVE);
    CHECK(signed_in_as("older.test"));
 
    /* A key made by a sign-in that never saved does not strand the older one. */
@@ -2105,7 +2107,7 @@ test_userdata_interrupted_adoption(const char *root)
    put_file(dir, "users/0/device.key", "a key that sealed nothing");
    murmur_userdata_set_rename_for_test(NULL);
    CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
-   CHECK(!murmur_userdata_adoption_pending());
+   CHECK(murmur_userdata_legacy_sign_out() == MURMUR_LEGACY_LEAVE);
    CHECK(signed_in_as("older.test"));
 
    /* Power lost between the two moves: the key is in, the session is not. */
@@ -2135,7 +2137,7 @@ test_userdata_signout_while_pending(const char *root)
    murmur_stored_session s;
    fill_session(&s);
    CHECK(murmur_session_store_save(&s));
-   CHECK(murmur_session_store_clear());
+   CHECK(murmur_session_store_sign_out() == MURMUR_SIGN_OUT_DONE);
    CHECK(!have_file(dir, "session.dat"));
    CHECK(!have_file(dir, "device.key"));
 
@@ -2151,24 +2153,8 @@ test_userdata_signout_while_pending(const char *root)
    CHECK(murmur_session_store_save(&s));
    murmur_userdata_set_rename_for_test(NULL);
    CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
-   CHECK(murmur_userdata_adoption_pending());
-   CHECK(murmur_session_store_clear());
-   CHECK(!have_file(dir, "session.dat"));
-   CHECK(!have_file(dir, "device.key"));
-
-   /* The claim cannot be written: sign-out still wipes the older sign-in. */
-   fresh_userdata_root(root, "noclaim", dir, sizeof(dir));
-   make_older_signin(dir, "older.test");
-   char path[1024];
-   snprintf(path, sizeof(path), "%s/users", dir);
-   CHECK(mkdir(path, 0777) == 0);
-   snprintf(path, sizeof(path), "%s/users/legacy-claim.tmp", dir);
-   CHECK(mkdir(path, 0777) == 0);
-   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
-   CHECK(murmur_userdata_adoption_pending());
-   CHECK(have_file(dir, "session.dat"));
-   CHECK(murmur_session_store_save(&s));
-   CHECK(murmur_session_store_clear());
+   CHECK(murmur_userdata_legacy_sign_out() == MURMUR_LEGACY_OWNED);
+   CHECK(murmur_session_store_sign_out() == MURMUR_SIGN_OUT_DONE);
    CHECK(!have_file(dir, "session.dat"));
    CHECK(!have_file(dir, "device.key"));
 }
@@ -2194,6 +2180,7 @@ test_userdata_unknown_user(const char *root)
    fill_session(&s);
    CHECK(!murmur_session_store_save(&s));
    (void) murmur_session_store_clear();
+   CHECK(murmur_session_store_sign_out() == MURMUR_SIGN_OUT_DONE);
 
    CHECK(have_file(dir, "session.dat"));
    CHECK(have_file(dir, "device.key"));
@@ -2233,6 +2220,199 @@ test_userdata_does_not_take_another_directory(const char *root)
 }
 
 static void
+make_dir(const char *dir, const char *rel)
+{
+   char path[1024];
+   snprintf(path, sizeof(path), "%s/%s", dir, rel);
+   CHECK(mkdir(path, 0777) == 0);
+}
+
+static void
+remove_dir(const char *dir, const char *rel)
+{
+   char path[1024];
+   snprintf(path, sizeof(path), "%s/%s", dir, rel);
+   CHECK(rmdir(path) == 0);
+}
+
+static void
+move_within(const char *dir, const char *from_rel, const char *to_rel)
+{
+   char from[1024];
+   char to[1024];
+   snprintf(from, sizeof(from), "%s/%s", dir, from_rel);
+   snprintf(to, sizeof(to), "%s/%s", dir, to_rel);
+   CHECK(rename(from, to) == 0);
+}
+
+static bool
+older_intact(const char *dir)
+{
+   return have_file(dir, "session.dat") && have_file(dir, "device.key");
+}
+
+static void
+sign_in(const char *handle)
+{
+   murmur_stored_session s;
+   fill_session(&s);
+   snprintf(s.handle, sizeof(s.handle), "%s", handle);
+   CHECK(murmur_session_store_save(&s));
+}
+
+/* A claim that cannot be read or written: the older sign-in is neither wiped
+ * nor adopted, for anyone, until the marks are removed by hand. */
+static void
+test_userdata_unverified_signin(const char *root)
+{
+   s_current = ("per-user storage: an unverified older sign-in is held");
+   char dir[512];
+
+   /* A damaged claim. */
+   fresh_userdata_root(root, "held-bad", dir, sizeof(dir));
+   make_older_signin(dir, "older.test");
+   make_dir(dir, "users");
+   put_file(dir, "users/legacy-claim", "garbage");
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(murmur_userdata_legacy_held());
+   CHECK(!murmur_session_store_exists());
+   sign_in("fresh.test");
+   CHECK(murmur_session_store_sign_out() == MURMUR_SIGN_OUT_LEGACY_HELD);
+   CHECK(!murmur_session_store_exists());
+   CHECK(older_intact(dir));
+
+   /* A claim that reads well later does not bring it back by itself. */
+   char claim[1024];
+   snprintf(claim, sizeof(claim), "%s/users/legacy-claim", dir);
+   CHECK(remove(claim) == 0);
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(murmur_userdata_legacy_held());
+   CHECK(!murmur_session_store_exists());
+   CHECK(older_intact(dir));
+   CHECK(!have_file(dir, "users/legacy-claim"));
+
+   /* Recovery by hand: remove the marks. */
+   remove_dir(dir, "users/legacy-quarantine");
+   remove_dir(dir, "users/0/legacy-refused");
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(!murmur_userdata_legacy_held());
+   CHECK(signed_in_as("older.test"));
+
+   /* A claim that cannot be written. */
+   fresh_userdata_root(root, "held-unwritten", dir, sizeof(dir));
+   make_older_signin(dir, "older.test");
+   make_dir(dir, "users");
+   make_dir(dir, "users/legacy-claim.tmp");
+   CHECK(murmur_userdata_init(TEST_USER_B) == MURMUR_USERDATA_READY);
+   CHECK(murmur_userdata_legacy_held());
+   CHECK(!murmur_session_store_exists());
+   sign_in("fresh.test");
+   CHECK(murmur_session_store_clear());
+   CHECK(older_intact(dir));
+   CHECK(murmur_session_store_sign_out() == MURMUR_SIGN_OUT_LEGACY_HELD);
+   CHECK(older_intact(dir));
+   /* Nor is it handed to the next person once the card writes again. */
+   remove_dir(dir, "users/legacy-claim.tmp");
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(murmur_userdata_legacy_held());
+   CHECK(!murmur_session_store_exists());
+   CHECK(!have_file(dir, "users/legacy-claim"));
+   CHECK(older_intact(dir));
+
+   /* Unreadable only at the moment of signing out: its owner does not get it
+    * back automatically, but can still wipe it. */
+   fresh_userdata_root(root, "held-transient", dir, sizeof(dir));
+   make_older_signin(dir, "older.test");
+   s_refuse_name = "device.key";
+   murmur_userdata_set_rename_for_test(refusing_rename);
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   murmur_userdata_set_rename_for_test(NULL);
+   move_within(dir, "users/legacy-claim", "users/claim.kept");
+   put_file(dir, "users/legacy-claim", "garbage");
+   CHECK(murmur_session_store_sign_out() == MURMUR_SIGN_OUT_LEGACY_HELD);
+   snprintf(claim, sizeof(claim), "%s/users/legacy-claim", dir);
+   CHECK(remove(claim) == 0);
+   move_within(dir, "users/claim.kept", "users/legacy-claim");
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(murmur_userdata_legacy_held());
+   CHECK(!murmur_session_store_exists());
+   CHECK(older_intact(dir));
+   CHECK(murmur_session_store_sign_out() == MURMUR_SIGN_OUT_DONE);
+   CHECK(!have_file(dir, "session.dat"));
+   CHECK(!have_file(dir, "device.key"));
+   CHECK(!murmur_userdata_legacy_held());
+
+   /* The marks cannot be written either: said, and still not wiped. */
+   fresh_userdata_root(root, "held-unmarked", dir, sizeof(dir));
+   make_older_signin(dir, "older.test");
+   make_dir(dir, "users");
+   put_file(dir, "users/legacy-claim", "garbage");
+   murmur_userdata_set_marks_fail_for_test(true);
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(murmur_session_store_sign_out() == MURMUR_SIGN_OUT_LEGACY_UNSAFE);
+   CHECK(older_intact(dir));
+   murmur_userdata_set_marks_fail_for_test(false);
+}
+
+static void
+test_userdata_automatic_failure_leaves_older(const char *root)
+{
+   s_current = ("per-user storage: an automatic clear never touches the older sign-in");
+   char dir[512];
+
+   /* Proven this user's and still waiting: kept by a failed sign-in. */
+   fresh_userdata_root(root, "auto-owned", dir, sizeof(dir));
+   make_older_signin(dir, "older.test");
+   s_refuse_name = "device.key";
+   murmur_userdata_set_rename_for_test(refusing_rename);
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(murmur_session_store_clear());
+   CHECK(older_intact(dir));
+   murmur_userdata_set_rename_for_test(NULL);
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(signed_in_as("older.test"));
+
+   /* Half moved: the profile's key is all that opens the older session. */
+   fresh_userdata_root(root, "auto-halfway", dir, sizeof(dir));
+   make_older_signin(dir, "older.test");
+   s_refuse_name = "session.dat";
+   murmur_userdata_set_rename_for_test(refusing_rename);
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   sign_in("fresh.test");
+   CHECK(murmur_session_store_clear());
+   CHECK(have_file(dir, "session.dat"));
+   CHECK(have_file(dir, "users/0/device.key"));
+   murmur_userdata_set_rename_for_test(NULL);
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(signed_in_as("older.test"));
+
+   /* Someone else signing out leaves it, and is told nothing about it. */
+   fresh_userdata_root(root, "auto-other", dir, sizeof(dir));
+   make_older_signin(dir, "older.test");
+   s_refuse_name = "device.key";
+   murmur_userdata_set_rename_for_test(refusing_rename);
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   murmur_userdata_set_rename_for_test(NULL);
+   CHECK(murmur_userdata_init(TEST_USER_B) == MURMUR_USERDATA_READY);
+   CHECK(!murmur_userdata_legacy_held());
+   sign_in("bob.test");
+   CHECK(murmur_session_store_sign_out() == MURMUR_SIGN_OUT_DONE);
+   CHECK(older_intact(dir));
+
+   /* Reading a sign-in never replaces a damaged key. */
+   fresh_userdata_root(root, "shortkey", dir, sizeof(dir));
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   sign_in("fresh.test");
+   put_file(dir, "users/0/device.key", "short");
+   murmur_stored_session s;
+   CHECK(!murmur_session_store_load(&s));
+   char path[1024];
+   snprintf(path, sizeof(path), "%s/users/0/device.key", dir);
+   struct stat st;
+   CHECK(stat(path, &st) == 0 && st.st_size == 5);
+}
+
+static void
 test_userdata(const char *root)
 {
    test_userdata_users_are_separate(root);
@@ -2242,6 +2422,8 @@ test_userdata(const char *root)
    test_userdata_signout_while_pending(root);
    test_userdata_unknown_user(root);
    test_userdata_does_not_take_another_directory(root);
+   test_userdata_unverified_signin(root);
+   test_userdata_automatic_failure_leaves_older(root);
 
    /* Back to the directory and user the other tests use. */
    murmur_test_set_root(root);

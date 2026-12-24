@@ -11,6 +11,7 @@
 #include "atproto/oauth_flow.h"
 #include "atproto/session.h"
 #include "cache/oauth_store.h"
+#include "util/userdata.h"
 #include "cache/session_store.h"
 #include "util/rng.h"
 
@@ -19,7 +20,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
+void murmur_test_set_root(const char *path);
 void murmur_test_set_user(uint32_t user);
 int murmur_test_user_reads(void);
 
@@ -755,6 +758,26 @@ test_session(const char *root)
    /* Signing out of the password session then removes it. */
    CHECK(murmur_session_begin_logout());
    CHECK(finished(&result) && !murmur_session_store_exists());
+
+   /* An older sign-in whose owner cannot be checked is left, and said. */
+   char held[512];
+   file_path(held, sizeof(held), root, "held-logout");
+   char cmd[1100];
+   snprintf(cmd, sizeof(cmd),
+            "rm -rf '%s' && mkdir -p '%s/users' && "
+            "printf garbage > '%s/users/legacy-claim' && "
+            "printf older > '%s/session.dat'", held, held, held, held);
+   CHECK(system(cmd) == 0);
+   murmur_test_set_root(held);
+   CHECK(murmur_userdata_init(1) == MURMUR_USERDATA_READY);
+   CHECK(murmur_session_begin_logout());
+   CHECK(finished(&result) && result.ok);
+   CHECK(strstr(result.message, "Signed out. An older sign-in on the card was left") != NULL);
+   char older[600];
+   file_path(older, sizeof(older), held, "session.dat");
+   CHECK(access(older, F_OK) == 0);
+   murmur_test_set_root(root);
+   CHECK(murmur_userdata_init(1) == MURMUR_USERDATA_READY);
 
    /* A file that cannot be read is kept for another try. */
    CHECK(murmur_oauth_store_save(1, &out));

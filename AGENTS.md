@@ -193,7 +193,7 @@ Consequences to design around:
 
 ### Each Wii U user has their own sign-in
 
-`util/userdata.c` is Cobalt's, holding only `session.dat` and `device.key`, under `users/<n>/`. `main.c` calls `murmur_userdata_init()` before anything reads them. The first identified user adopts the files an older build left in the data root, once. With no user or no folder, `murmur_user_path()` fails and no sign-in is read or saved. Never log, show or put in a path the console's user ID; `cache/oauth_store.c` predates this and names its files after it, so never log those paths. The channel cache stays shared, keyed by account. Not run on a console.
+`util/userdata.c` is Cobalt's, holding only `session.dat` and `device.key`, under `users/<n>/`. `main.c` calls `murmur_userdata_init()` before anything reads them. The first identified user adopts the files an older build left in the data root, once, only when `users/legacy-claim` can be written or read; otherwise they are held (`users/legacy-quarantine`, `users/<n>/legacy-refused`) until removed by hand. `murmur_session_store_clear()` removes only the profile's own files and is what automatic failures use; only an explicit sign-out calls `murmur_session_store_sign_out()`, which wipes root sign-in files when the claim read at that moment names this user. Reading a sign-in never creates a key. With no user or no folder, `murmur_user_path()` fails and no sign-in is read or saved. Never log, show or put in a path the console's user ID; `cache/oauth_store.c` predates this and names its files after it, so never log those paths. The channel cache stays shared, keyed by account. Not run on a console.
 
 ### Font
 
