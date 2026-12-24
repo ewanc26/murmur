@@ -73,6 +73,9 @@ typedef struct {
 static void
 shutdown_all(murmur_context *ctx)
 {
+   /* Before anything is freed, so it shows what the session was using. */
+   murmur_mem_log("shutdown");
+
    /* Reverse creation order. The Wii U does not forgive leaked GPU resources
     * (AGENTS.md §9), so this runs on every exit path including failures. */
    if (ctx->app) {
@@ -137,7 +140,6 @@ shutdown_all(murmur_context *ctx)
       ctx->sdl_up = false;
    }
 
-   murmur_mem_log("shutdown");
    MURMUR_LOGI("murmur shutting down");
    murmur_log_shutdown();
    murmur_paths_shutdown();
