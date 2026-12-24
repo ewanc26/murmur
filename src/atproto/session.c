@@ -186,15 +186,15 @@ void
 murmur_session_say_signed_in(murmur_job_result *r, bool saved, bool erased,
                              bool revoked)
 {
+   const char *unrevoked = revoked ? "" : " Earlier session not revoked: see account settings.";
    if (!saved) {
       /* Worth saying out loud rather than silently making the user retype
        * next boot. */
-      murmur_session_set_message(r, "Signed in, but the session could not be saved to the SD "
-                                    "card: you will need to sign in again next time.%s%s",
-                                 erased ? "" : " ", erased ? "" : MURMUR_NOT_ERASED);
+      murmur_session_set_message(r, "Signed in, but not saved to the SD card: sign in "
+                                    "again next time.%s%s%s",
+                                 erased ? "" : " ", erased ? "" : MURMUR_NOT_ERASED, unrevoked);
    } else if (!erased) {
-      murmur_session_set_message(r, "Signed in. %s%s", MURMUR_NOT_ERASED,
-                                 revoked ? "" : " Earlier session not revoked: see account settings.");
+      murmur_session_set_message(r, "Signed in. %s%s", MURMUR_NOT_ERASED, unrevoked);
    } else if (!revoked) {
       murmur_session_set_message(r, "Signed in. Your earlier session was not revoked: remove "
                                     "it in your account settings.");
