@@ -26,6 +26,7 @@
 #include "ui/imageview.h"
 #include "ui/render.h"
 #include "util/clock.h"
+#include "util/heap.h"
 
 #include <wolfram/time.h>
 
@@ -37,6 +38,7 @@
 #include <string.h>
 
 void murmur_test_set_root(const char *path);
+void murmur_test_set_heap(const murmur_heap_numbers *numbers);
 
 static murmur_render *g_tv, *g_drc;
 static murmur_app *g_app;
@@ -767,6 +769,12 @@ main(int argc, char **argv)
    clear_notice();
    press(MURMUR_BTN_BACK);
 
+   /* Invented figures: the row's layout, not what a console reports. */
+   const murmur_heap_numbers heap = {
+      .capacity = 900u << 20, .claimed = 96u << 20, .in_use = 72u << 20,
+      .free_in_claimed = 24u << 20, .top_chunk = 8u << 20,
+   };
+   murmur_test_set_heap(&heap);
    g_app->selected = 3; /* Diagnostics */
    press(MURMUR_BTN_CONFIRM);
    expect_screen(MURMUR_SCREEN_DIAGNOSTICS, "diagnostics");

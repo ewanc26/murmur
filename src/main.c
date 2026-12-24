@@ -31,6 +31,7 @@
 #include "ui/theme.h"
 #include "util/buildinfo.h"
 #include "util/log.h"
+#include "util/memreport.h"
 #include "util/paths.h"
 
 #include <SDL.h>
@@ -40,6 +41,9 @@
 #include <stdlib.h>
 
 #define FONT_FILE "font.ttf"
+
+/* How often the heap figures go to the log. */
+#define MEM_LOG_EVERY_MS 60000u
 
 /* Frame budget. The Wii U presents at 60Hz; this only bounds the loop when
  * vsync is not gating it (for example while backgrounded). */
@@ -133,6 +137,7 @@ shutdown_all(murmur_context *ctx)
       ctx->sdl_up = false;
    }
 
+   murmur_mem_log("shutdown");
    MURMUR_LOGI("murmur shutting down");
    murmur_log_shutdown();
    murmur_paths_shutdown();
@@ -297,6 +302,8 @@ main(int argc, char **argv)
    }
 
    MURMUR_LOGI("murmur running");
+   murmur_mem_log("start-up");
+   uint32_t mem_logged = SDL_GetTicks();
 
    /* Per-phase frame cost, logged every FRAME_STATS_EVERY frames so a hardware
     * run can say where the time goes (update, TV draw, GamePad draw+swap). */
@@ -319,6 +326,11 @@ main(int argc, char **argv)
           * through SDL, but draw nothing and do not spin the CPU. */
          SDL_Delay(FRAME_DELAY_MS);
          continue;
+      }
+
+      if (now - mem_logged >= MEM_LOG_EVERY_MS) {
+         murmur_mem_log("running");
+         mem_logged = now;
       }
 
       const uint32_t t_update = SDL_GetTicks();

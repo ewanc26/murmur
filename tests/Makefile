@@ -126,6 +126,7 @@ UNIT_SOURCES := \
 	$(SRC)/input/input.c \
 	$(SRC)/util/rng.c \
 	$(SRC)/util/clock.c \
+	$(SRC)/util/memreport.c \
 	$(SRC)/util/entropy.c \
 	$(SRC)/util/entropy_gather.c \
 	$(WOLFRAM_SOURCES)
@@ -139,6 +140,7 @@ TEST_BIN := $(OUT)/murmur-tests
 #   net/net.c     - <nn/ac.h>
 #   util/log.c    - <coreinit/debug.h>, Aroma's logging module
 #   util/paths.c  - <whb/sdcard.h>
+#   util/heap.c   - <coreinit/memexpheap.h>
 # Those are covered by the hardware pass, which is the only place they can be.
 #
 # main.c is swept, and matters: it owns the startup and shutdown ordering, which
@@ -147,7 +149,8 @@ TEST_BIN := $(OUT)/murmur-tests
 # link check below only because linkcheck_main.c supplies that binary's main().
 #---------------------------------------------------------------------------------
 SWEEP_SOURCES := $(filter-out \
-	$(SRC)/net/net.c $(SRC)/util/log.c $(SRC)/util/paths.c, \
+	$(SRC)/net/net.c $(SRC)/util/log.c $(SRC)/util/paths.c \
+	$(SRC)/util/heap.c, \
 	$(wildcard $(SRC)/*.c $(SRC)/*/*.c))
 
 LINK_SOURCES := $(filter-out $(SRC)/main.c, $(SWEEP_SOURCES))

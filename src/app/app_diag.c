@@ -3,6 +3,7 @@
 #include "app/app_internal.h"
 #include "net/http.h"
 #include "ui/imagecache.h"
+#include "util/memreport.h"
 
 void
 murmur_app_draw_diagnostics(murmur_app *app, murmur_render *r, murmur_surface_id surface)
@@ -49,6 +50,9 @@ murmur_app_draw_diagnostics(murmur_app *app, murmur_render *r, murmur_surface_id
    ROW("Trust store", !ca, "%s", ca ? ca : "MISSING - run `make cacert`");
    ROW("Media", murmur_http_get_state() != MURMUR_HTTP_STATE_READY, "%s%s", murmur_http_reason(),
        murmur_imagecache_supported() ? "" : " (no image decoder in this build)");
+   char mem[160];
+   murmur_mem_format(murmur_mem_sample_cached(SDL_GetTicks()), mem, sizeof mem);
+   ROW("Memory", false, "%s", mem);
    ROW("Libraries", false, "%s / %s", app->sdl_version, app->curl_version);
    ROW("ATProto SDK", false, "%s", murmur_atproto_sdk_version());
    ROW("SDK status", false, "%s", murmur_atproto_status_string());
