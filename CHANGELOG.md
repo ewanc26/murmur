@@ -9,7 +9,7 @@ the GitHub release notes, so keep the `## [x.y.z] - date` headings exact.
 
 ### Added
 
-- Diagnostics shows memory in use and free, and the log records them at start-up, once a minute and at shutdown, so memory limits can be measured on a console rather than guessed.
+- Diagnostics shows memory in use and free, and the log records them at start-up, once a minute and at shutdown, so memory limits can be measured on a console rather than guessed. ([#49](https://github.com/ewanc26/murmur/pull/49))
 - The groundwork for signing in by scanning a QR code with your phone: the screen, a typed-code fallback, a session kept for each Wii U user account and revocation on sign-out. **It is not switched on yet.** It needs OAuth support in Wolfram and a relay on croft.click, so this build offers the same ways of signing in as before. ([#45](https://github.com/ewanc26/murmur/issues/45))
 - Channels with unread messages have a dot at their right edge, and a count in a chip when messages mention you, as Colibri reports them. A channel is marked read up to the newest message you have actually seen on the TV, not when you open it. If Colibri cannot be asked, the markers stay as they were. ([#14](https://github.com/ewanc26/murmur/issues/14))
 
