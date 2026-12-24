@@ -32,6 +32,7 @@
 #include "util/memreport.h"
 #include "util/paths.h"
 #include "util/rng.h"
+#include "util/userdata.h"
 
 #include <cJSON.h>
 #include <SDL.h>
@@ -47,6 +48,13 @@
 
 void murmur_test_set_root(const char *path);
 void murmur_test_log_verbose(int on);
+void murmur_test_log_capture_start(void);
+const char *murmur_test_log_capture_stop(void);
+
+/* The user most tests play, and two more for the per-user ones. */
+#define TEST_USER   0x80000001u
+#define TEST_USER_A 0x8000ABCDu
+#define TEST_USER_B 0x8000BEEFu
 void murmur_test_set_heap(const murmur_heap_numbers *numbers);
 
 static int s_checks = 0;
@@ -335,7 +343,7 @@ test_session_store_roundtrip(const char *root)
    begin("credential store round trip");
 
    char session_path[512];
-   snprintf(session_path, sizeof(session_path), "%s/session.dat", root);
+   snprintf(session_path, sizeof(session_path), "%s/users/0/session.dat", root);
 
    murmur_stored_session written;
    fill_session(&written);
@@ -404,8 +412,8 @@ test_session_store_clear(const char *root)
 
    char session_path[512];
    char key_path[512];
-   snprintf(session_path, sizeof(session_path), "%s/session.dat", root);
-   snprintf(key_path, sizeof(key_path), "%s/device.key", root);
+   snprintf(session_path, sizeof(session_path), "%s/users/0/session.dat", root);
+   snprintf(key_path, sizeof(key_path), "%s/users/0/device.key", root);
 
    murmur_stored_session written;
    fill_session(&written);
@@ -430,8 +438,8 @@ test_session_store_rejects_damage(const char *root)
 
    char session_path[512];
    char key_path[512];
-   snprintf(session_path, sizeof(session_path), "%s/session.dat", root);
-   snprintf(key_path, sizeof(key_path), "%s/device.key", root);
+   snprintf(session_path, sizeof(session_path), "%s/users/0/session.dat", root);
+   snprintf(key_path, sizeof(key_path), "%s/users/0/device.key", root);
 
    murmur_stored_session written;
    fill_session(&written);
@@ -1889,6 +1897,344 @@ test_memreport(void)
    murmur_test_set_heap(NULL);
 }
 
+/* --- per-user storage ---------------------------------------------------- */
+
+static const char *s_refuse_name = NULL;
+
+static int
+refusing_rename(const char *from, const char *to)
+{
+   const size_t n = strlen(from);
+   const size_t m = strlen(s_refuse_name);
+   if (n >= m && strcmp(from + n - m, s_refuse_name) == 0) {
+      return -1;
+   }
+   return rename(from, to);
+}
+
+/* An empty data directory of its own for one scenario. */
+static void
+fresh_userdata_root(const char *root, const char *name, char *out, size_t cap)
+{
+   char cmd[1024];
+   snprintf(out, cap, "%s/userdata-%s", root, name);
+   snprintf(cmd, sizeof(cmd), "rm -rf '%s'", out);
+   CHECK(system(cmd) == 0);
+   murmur_test_set_root(out);
+}
+
+static void
+put_file(const char *dir, const char *rel, const char *text)
+{
+   char path[512];
+   snprintf(path, sizeof(path), "%s/%s", dir, rel);
+   FILE *f = fopen(path, "wb");
+   CHECK(f != NULL);
+   if (f) {
+      fputs(text, f);
+      fclose(f);
+   }
+}
+
+static bool
+have_file(const char *dir, const char *rel)
+{
+   char path[512];
+   snprintf(path, sizeof(path), "%s/%s", dir, rel);
+   return file_size(path) >= 0;
+}
+
+/* A sign-in as an older build left it: session.dat and device.key directly in
+ * the data directory. */
+static void
+make_older_signin(const char *dir, const char *handle)
+{
+   murmur_stored_session s;
+   fill_session(&s);
+   snprintf(s.handle, sizeof(s.handle), "%s", handle);
+   CHECK(murmur_userdata_init(TEST_USER) == MURMUR_USERDATA_READY);
+   CHECK(murmur_session_store_save(&s));
+
+   const char *const names[] = { "device.key", "session.dat" };
+   for (int i = 0; i < 2; i++) {
+      char from[512];
+      char to[512];
+      snprintf(from, sizeof(from), "%s/users/0/%s", dir, names[i]);
+      snprintf(to, sizeof(to), "%s/%s", dir, names[i]);
+      CHECK(rename(from, to) == 0);
+   }
+   char cmd[1024];
+   snprintf(cmd, sizeof(cmd), "rm -rf '%s/users'", dir);
+   CHECK(system(cmd) == 0);
+}
+
+static bool
+signed_in_as(const char *handle)
+{
+   murmur_stored_session s;
+   return murmur_session_store_load(&s) && strcmp(s.handle, handle) == 0;
+}
+
+static void
+test_userdata_users_are_separate(const char *root)
+{
+   s_current = ("per-user storage: two users do not share");
+   char dir[512];
+   fresh_userdata_root(root, "separate", dir, sizeof(dir));
+
+   murmur_stored_session s;
+   fill_session(&s);
+
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(murmur_userdata_profile() == 0);
+   snprintf(s.handle, sizeof(s.handle), "alice.test");
+   CHECK(murmur_session_store_save(&s));
+
+   CHECK(murmur_userdata_init(TEST_USER_B) == MURMUR_USERDATA_READY);
+   CHECK(murmur_userdata_profile() == 1);
+   CHECK(!murmur_session_store_exists());
+   snprintf(s.handle, sizeof(s.handle), "bob.test");
+   CHECK(murmur_session_store_save(&s));
+   CHECK(have_file(dir, "users/0/device.key"));
+   CHECK(have_file(dir, "users/1/device.key"));
+   CHECK(!have_file(dir, "session.dat"));
+
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(murmur_userdata_profile() == 0);
+   CHECK(signed_in_as("alice.test"));
+
+   /* One signing out leaves the other signed in. */
+   CHECK(murmur_userdata_init(TEST_USER_B) == MURMUR_USERDATA_READY);
+   CHECK(murmur_session_store_clear());
+   CHECK(!murmur_session_store_exists());
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(signed_in_as("alice.test"));
+}
+
+static void
+test_userdata_adopts_once(const char *root)
+{
+   s_current = ("per-user storage: the first user adopts the older files");
+   char dir[512];
+   fresh_userdata_root(root, "adopt", dir, sizeof(dir));
+   make_older_signin(dir, "older.test");
+   put_file(dir, "entropy.bin", "seed");
+
+   murmur_test_log_capture_start();
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(signed_in_as("older.test"));
+   const char *log = murmur_test_log_capture_stop();
+   /* The ID is in neither form in anything logged. */
+   CHECK(strstr(log, "moved session.dat into profile 0") != NULL);
+   CHECK(strstr(log, "8000abcd") == NULL);
+   CHECK(strstr(log, "8000ABCD") == NULL);
+   CHECK(strstr(log, "2147527629") == NULL);
+   CHECK(!murmur_userdata_adoption_pending());
+
+   CHECK(have_file(dir, "users/0/session.dat"));
+   CHECK(have_file(dir, "users/0/device.key"));
+   CHECK(!have_file(dir, "session.dat"));
+   CHECK(!have_file(dir, "device.key"));
+   /* The seed belongs to the installation and stays where it is. */
+   CHECK(have_file(dir, "entropy.bin"));
+
+   /* Once done it stays done, whoever turns up and whatever appears later. */
+   put_file(dir, "session.dat", "downgrade leftover");
+   CHECK(murmur_userdata_init(TEST_USER_B) == MURMUR_USERDATA_READY);
+   CHECK(!murmur_session_store_exists());
+   CHECK(!have_file(dir, "users/1/session.dat"));
+   CHECK(have_file(dir, "session.dat"));
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(have_file(dir, "session.dat"));
+   CHECK(signed_in_as("older.test"));
+}
+
+static void
+test_userdata_fresh_install_claims(const char *root)
+{
+   s_current = ("per-user storage: files that appear after the first run stay put");
+   char dir[512];
+   fresh_userdata_root(root, "fresh", dir, sizeof(dir));
+
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   put_file(dir, "session.dat", "appeared later");
+   CHECK(murmur_userdata_init(TEST_USER_B) == MURMUR_USERDATA_READY);
+   CHECK(!have_file(dir, "users/1/session.dat"));
+   CHECK(have_file(dir, "session.dat"));
+}
+
+static void
+test_userdata_interrupted_adoption(const char *root)
+{
+   s_current = ("per-user storage: an interrupted adoption resumes for its owner only");
+   char dir[512];
+   fresh_userdata_root(root, "interrupted", dir, sizeof(dir));
+   make_older_signin(dir, "older.test");
+
+   /* The key will not move: the session must stay with it. */
+   s_refuse_name = "device.key";
+   murmur_userdata_set_rename_for_test(refusing_rename);
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(murmur_userdata_adoption_pending());
+   CHECK(have_file(dir, "device.key"));
+   CHECK(have_file(dir, "session.dat"));
+   CHECK(!have_file(dir, "users/0/session.dat"));
+   CHECK(!murmur_session_store_exists());
+
+   murmur_userdata_set_rename_for_test(NULL);
+   CHECK(murmur_userdata_init(TEST_USER_B) == MURMUR_USERDATA_READY);
+   CHECK(!murmur_userdata_adoption_pending());
+   CHECK(!murmur_session_store_exists());
+   CHECK(have_file(dir, "session.dat"));
+   CHECK(have_file(dir, "device.key"));
+   /* B signing out must not touch what is waiting for A. */
+   CHECK(murmur_session_store_clear());
+   CHECK(have_file(dir, "session.dat"));
+
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(!murmur_userdata_adoption_pending());
+   CHECK(signed_in_as("older.test"));
+
+   /* Power lost between the two moves: the key is in, the session is not. */
+   fresh_userdata_root(root, "halfway", dir, sizeof(dir));
+   make_older_signin(dir, "older.test");
+   s_refuse_name = "session.dat";
+   murmur_userdata_set_rename_for_test(refusing_rename);
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(have_file(dir, "users/0/device.key"));
+   CHECK(have_file(dir, "session.dat"));
+   murmur_userdata_set_rename_for_test(NULL);
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(signed_in_as("older.test"));
+}
+
+static void
+test_userdata_signout_while_pending(const char *root)
+{
+   s_current = ("per-user storage: signing out wipes the copy still waiting to move");
+   char dir[512];
+   fresh_userdata_root(root, "signout", dir, sizeof(dir));
+   make_older_signin(dir, "older.test");
+
+   s_refuse_name = "device.key";
+   murmur_userdata_set_rename_for_test(refusing_rename);
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   murmur_stored_session s;
+   fill_session(&s);
+   CHECK(murmur_session_store_save(&s));
+   CHECK(murmur_session_store_clear());
+   CHECK(!have_file(dir, "session.dat"));
+   CHECK(!have_file(dir, "device.key"));
+
+   murmur_userdata_set_rename_for_test(NULL);
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(!murmur_session_store_exists());
+
+   /* The same, with a restart between signing in again and signing out. */
+   fresh_userdata_root(root, "signout-later", dir, sizeof(dir));
+   make_older_signin(dir, "older.test");
+   murmur_userdata_set_rename_for_test(refusing_rename);
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(murmur_session_store_save(&s));
+   murmur_userdata_set_rename_for_test(NULL);
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(murmur_userdata_adoption_pending());
+   CHECK(murmur_session_store_clear());
+   CHECK(!have_file(dir, "session.dat"));
+   CHECK(!have_file(dir, "device.key"));
+
+   /* The claim cannot be written: sign-out still wipes the older sign-in. */
+   fresh_userdata_root(root, "noclaim", dir, sizeof(dir));
+   make_older_signin(dir, "older.test");
+   char path[1024];
+   snprintf(path, sizeof(path), "%s/users", dir);
+   CHECK(mkdir(path, 0777) == 0);
+   snprintf(path, sizeof(path), "%s/users/legacy-claim.tmp", dir);
+   CHECK(mkdir(path, 0777) == 0);
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(murmur_userdata_adoption_pending());
+   CHECK(have_file(dir, "session.dat"));
+   CHECK(murmur_session_store_save(&s));
+   CHECK(murmur_session_store_clear());
+   CHECK(!have_file(dir, "session.dat"));
+   CHECK(!have_file(dir, "device.key"));
+}
+
+static void
+test_userdata_unknown_user(const char *root)
+{
+   s_current = ("per-user storage: an unidentified user reads and writes nothing");
+   char dir[512];
+   fresh_userdata_root(root, "unknown", dir, sizeof(dir));
+   make_older_signin(dir, "older.test");
+
+   CHECK(murmur_userdata_init(0) == MURMUR_USERDATA_NO_USER);
+   CHECK(murmur_userdata_profile() == -1);
+   char path[512];
+   CHECK(!murmur_user_path(path, sizeof(path), "session.dat"));
+   /* Asked every frame by Diagnostics, so it must not log. */
+   murmur_test_log_capture_start();
+   CHECK(!murmur_session_store_exists());
+   CHECK(murmur_test_log_capture_stop()[0] == '\0');
+   murmur_stored_session s;
+   CHECK(!murmur_session_store_load(&s));
+   fill_session(&s);
+   CHECK(!murmur_session_store_save(&s));
+   (void) murmur_session_store_clear();
+
+   CHECK(have_file(dir, "session.dat"));
+   CHECK(have_file(dir, "device.key"));
+   CHECK(!have_file(dir, "users/legacy-claim"));
+}
+
+static void
+test_userdata_does_not_take_another_directory(const char *root)
+{
+   s_current = ("per-user storage: a directory that may be someone's is left alone");
+   char dir[512];
+   fresh_userdata_root(root, "occupied", dir, sizeof(dir));
+   char path[1024];
+   snprintf(path, sizeof(path), "%s/users", dir);
+   CHECK(mkdir(path, 0777) == 0);
+   /* A damaged owner file, files with no owner, and an empty leftover. */
+   for (int i = 0; i < 3; i++) {
+      snprintf(path, sizeof(path), "%s/users/%d", dir, i);
+      CHECK(mkdir(path, 0777) == 0);
+   }
+   put_file(dir, "users/0/owner", "murmur-owner 1 nonsense\n");
+   put_file(dir, "users/1/session.dat", "somebody's");
+
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(murmur_userdata_profile() == 2);
+   CHECK(!murmur_session_store_exists());
+
+   /* A damaged claim means nobody adopts. */
+   fresh_userdata_root(root, "badclaim", dir, sizeof(dir));
+   snprintf(path, sizeof(path), "%s/users", dir);
+   CHECK(mkdir(path, 0777) == 0);
+   put_file(dir, "users/legacy-claim", "garbage");
+   put_file(dir, "session.dat", "older");
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(have_file(dir, "session.dat"));
+   CHECK(!have_file(dir, "users/0/session.dat"));
+}
+
+static void
+test_userdata(const char *root)
+{
+   test_userdata_users_are_separate(root);
+   test_userdata_adopts_once(root);
+   test_userdata_fresh_install_claims(root);
+   test_userdata_interrupted_adoption(root);
+   test_userdata_signout_while_pending(root);
+   test_userdata_unknown_user(root);
+   test_userdata_does_not_take_another_directory(root);
+
+   /* Back to the directory and user the other tests use. */
+   murmur_test_set_root(root);
+   CHECK(murmur_userdata_init(TEST_USER) == MURMUR_USERDATA_READY);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1901,10 +2247,14 @@ main(int argc, char **argv)
 
    /* Start from a clean slate so a previous run cannot mask a failure. */
    char path[512];
-   snprintf(path, sizeof(path), "%s/session.dat", root);
+   snprintf(path, sizeof(path), "%s/users/0/session.dat", root);
    remove(path);
-   snprintf(path, sizeof(path), "%s/device.key", root);
+   snprintf(path, sizeof(path), "%s/users/0/device.key", root);
    remove(path);
+   char cmd[1024];
+   snprintf(cmd, sizeof(cmd), "rm -rf '%s/users'", root);
+   CHECK(system(cmd) == 0);
+   CHECK(murmur_userdata_init(TEST_USER) == MURMUR_USERDATA_READY);
 
    printf("murmur host tests\n");
 
@@ -1941,6 +2291,7 @@ main(int argc, char **argv)
    test_colibri_send_body();
    test_colibri_cache();
    test_memreport();
+   test_userdata(root);
    murmur_test_oauth(root, &s_checks, &s_failures);
 
    printf("\n%d checks, %d failures\n", s_checks, s_failures);

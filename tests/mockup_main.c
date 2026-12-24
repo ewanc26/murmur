@@ -27,6 +27,7 @@
 #include "ui/render.h"
 #include "util/clock.h"
 #include "util/heap.h"
+#include "util/userdata.h"
 
 #include <wolfram/time.h>
 
@@ -679,6 +680,7 @@ main(int argc, char **argv)
       printf("SDL init failed\n");
       return 1;
    }
+   (void) murmur_userdata_init(1u);
    (void) murmur_session_init();
 
    g_tv = murmur_render_create(MURMUR_SURFACE_TV, font, false);

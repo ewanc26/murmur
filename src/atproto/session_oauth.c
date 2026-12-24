@@ -34,7 +34,7 @@ murmur_session_configure_oauth(void)
 {
    const murmur_oauth_port *port = murmur_oauth_port_get();
    if (!port) {
-      return; /* nn::act is not touched by a build that cannot use it */
+      return; /* no backend, so no OAuth session to look for */
    }
    g_session.user = murmur_user_persistent_id();
    g_session.oauth_ready =

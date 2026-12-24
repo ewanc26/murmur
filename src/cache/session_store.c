@@ -3,6 +3,7 @@
 #include "util/log.h"
 #include "util/paths.h"
 #include "util/rng.h"
+#include "util/userdata.h"
 
 #include <mbedtls/aes.h>
 
@@ -92,8 +93,8 @@ murmur_store_checksum(const unsigned char *data, size_t len)
 static bool
 data_file(char *out, size_t out_size, const char *name)
 {
-   if (!murmur_data_path(out, out_size, name)) {
-      MURMUR_LOGW("session store: no writable data root for %s", name);
+   if (!murmur_user_path(out, out_size, name)) {
+      MURMUR_LOGW("session store: no per-user storage for %s", name);
       return false;
    }
    return true;
@@ -470,8 +471,10 @@ done:
 bool
 murmur_session_store_exists(void)
 {
+   /* Quiet on purpose: this is asked often, and with no per-user storage the
+    * answer is simply no. */
    char path[MURMUR_PATH_MAX];
-   if (!data_file(path, sizeof(path), SESSION_FILE)) {
+   if (!murmur_user_path(path, sizeof(path), SESSION_FILE)) {
       return false;
    }
 
@@ -537,6 +540,15 @@ murmur_session_store_clear(void)
    /* Order matters only for the log message; both are gone either way. */
    bool ok = murmur_store_shred(session_path);
    ok = murmur_store_shred(key_path) && ok;
+
+   /* An older build's copy that is still waiting to be adopted would be moved
+    * in on a later boot and sign this user back in. */
+   if (murmur_userdata_adoption_pending() &&
+       murmur_data_path(session_path, sizeof(session_path), SESSION_FILE) &&
+       murmur_data_path(key_path, sizeof(key_path), DEVICE_KEY_FILE)) {
+      ok = murmur_store_shred(session_path) && ok;
+      ok = murmur_store_shred(key_path) && ok;
+   }
 
    MURMUR_LOGI("session store: cleared (%s)", ok ? "ok" : "with errors");
    return ok;

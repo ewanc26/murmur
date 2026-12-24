@@ -25,6 +25,7 @@
 #include "util/buildinfo.h"
 #include "util/log.h"
 #include "util/paths.h"
+#include "util/userdata.h"
 
 #include <curl/curl.h>
 

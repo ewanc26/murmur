@@ -45,6 +45,14 @@ murmur_app_draw_diagnostics(murmur_app *app, murmur_render *r, murmur_surface_id
    ROW("Content", !murmur_content_root(), "%s",
        murmur_content_root() ? murmur_content_root() : "NOT FOUND");
    ROW("Data", !murmur_data_root(), "%s", murmur_data_root() ? murmur_data_root() : "NOT FOUND");
+   /* Murmur's own directory number, never the console's user ID. */
+   if (murmur_userdata_status() == MURMUR_USERDATA_READY) {
+      ROW("Profile", false, "users/%d", murmur_userdata_profile());
+   } else {
+      ROW("Profile", true, "%s - sign-in is not saved",
+          murmur_userdata_status() == MURMUR_USERDATA_NO_STORAGE
+             ? "no storage" : "user not identified");
+   }
    ROW("Network", net != MURMUR_NET_UP, "%s (%s)", murmur_net_status_string(net),
        murmur_net_local_address());
    ROW("Trust store", !ca, "%s", ca ? ca : "MISSING - run `make cacert`");

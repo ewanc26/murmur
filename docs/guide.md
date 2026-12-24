@@ -39,6 +39,8 @@ TV display switches between TV plus GamePad and Off-TV Play, where the TV goes i
 
 ![Signing in, on the GamePad](mockups/sign-in-drc.png)
 
+Each Wii U user on the console has their own sign-in (the README says where it is kept).
+
 There are two ways:
 
 - **App password (legacy).** Fill in the server (`https://bsky.social` unless your account lives elsewhere), your handle and an app password, then choose Sign in. Not your account password.
@@ -127,6 +129,6 @@ Only the most recent messages are held; Murmur does not page further back in 0.1
 
 ![Diagnostics on the GamePad](mockups/diagnostics-drc.png)
 
-Paths, network state, library versions, the trust store, Wolfram, whether sign-in is available (a missing entropy seed shows here), the network worker, the Colibri AppView Murmur asks, the session, and memory in use, one per row. Anything that would stop Murmur working is shown in red. If something will not connect, this is the screen to look at, and the one to photograph for an issue.
+Paths, which of Murmur's user folders is in use, network state, library versions, the trust store, Wolfram, whether sign-in is available (a missing entropy seed shows here), the network worker, the Colibri AppView Murmur asks, the session, and memory in use, one per row. Anything that would stop Murmur working is shown in red. If something will not connect, this is the screen to look at, and the one to photograph for an issue.
 
 Memory shows what is in use and free, the size of one block sure to fit, and the most seen in use. The log records the same at start-up, once a minute and at shutdown, so after a long scroll open this screen or read the log.

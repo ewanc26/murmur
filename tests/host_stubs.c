@@ -29,6 +29,26 @@ murmur_test_set_root(const char *path)
    mkdir(s_root, 0777);
 }
 
+/* Everything logged between start and stop, so a test can check what is not. */
+static char s_capture[8192];
+static size_t s_capture_len = 0;
+static int s_capturing = 0;
+
+void
+murmur_test_log_capture_start(void)
+{
+   s_capture[0] = '\0';
+   s_capture_len = 0;
+   s_capturing = 1;
+}
+
+const char *
+murmur_test_log_capture_stop(void)
+{
+   s_capturing = 0;
+   return s_capture;
+}
+
 void
 murmur_test_log_verbose(int on)
 {
@@ -109,6 +129,22 @@ void
 murmur_log_write(murmur_log_level level, const char *file, int line,
                  const char *fmt, ...)
 {
+   if (s_capturing && s_capture_len < sizeof(s_capture) - 2) {
+      va_list copy;
+      va_start(copy, fmt);
+      int n = vsnprintf(s_capture + s_capture_len,
+                        sizeof(s_capture) - 1 - s_capture_len, fmt, copy);
+      va_end(copy);
+      if (n > 0) {
+         s_capture_len += (size_t) n;
+         if (s_capture_len > sizeof(s_capture) - 2) {
+            s_capture_len = sizeof(s_capture) - 2;
+         }
+         s_capture[s_capture_len++] = '\n';
+         s_capture[s_capture_len] = '\0';
+      }
+   }
+
    if (!s_log_verbose) {
       return;
    }
