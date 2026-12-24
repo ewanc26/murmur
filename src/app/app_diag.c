@@ -28,7 +28,7 @@ murmur_app_draw_diagnostics(murmur_app *app, murmur_render *r, murmur_surface_id
       char value[160];
       bool bad;
    };
-   struct diag_row rows[16];
+   struct diag_row rows[20];
    int count = 0;
 #define ROW(lbl, isbad, ...)                                                      \
    do {                                                                         \
