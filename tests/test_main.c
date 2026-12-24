@@ -2777,6 +2777,17 @@ test_userdata_unwritable_marks(const char *root)
    CHECK(murmur_userdata_legacy_may_return());
    CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
    CHECK(murmur_userdata_legacy_may_return()); /* found again at start-up */
+   /* Once the mark can be written after all, it cannot come back. */
+   murmur_userdata_set_marks_fail_for_test(false);
+   murmur_userdata_supersede_legacy();
+   CHECK(!murmur_userdata_legacy_may_return());
+   CHECK(murmur_userdata_legacy_held());
+
+   half_taken(root, "nomark-wipe", "session.dat", dir, sizeof(dir));
+   murmur_userdata_set_marks_fail_for_test(true);
+   sign_in("fresh.test");
+   murmur_userdata_supersede_legacy();
+   CHECK(murmur_userdata_legacy_may_return());
    /* Signing out wipes it, and the warning goes with it. */
    CHECK(murmur_session_store_sign_out() == MURMUR_SIGN_OUT_DONE);
    CHECK(!murmur_userdata_legacy_may_return());
@@ -2784,7 +2795,7 @@ test_userdata_unwritable_marks(const char *root)
 
    /* A wipe that got part way can be finished. */
    for (int i = 0; i < 2; i++) {
-      half_taken(root, i ? "zeroed-tmp" : "zeroed", "device.key", dir, sizeof(dir));
+      half_taken(root, i ? "emptied" : "zeroed", "device.key", dir, sizeof(dir));
       char blank[1024];
       snprintf(blank, sizeof(blank), "%s/%s", dir, "session.dat");
       FILE *f = fopen(blank, "r+b");
