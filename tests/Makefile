@@ -127,6 +127,7 @@ UNIT_SOURCES := \
 	$(SRC)/util/rng.c \
 	$(SRC)/util/clock.c \
 	$(SRC)/util/memreport.c \
+	$(SRC)/util/userdata.c \
 	$(SRC)/util/entropy.c \
 	$(SRC)/util/entropy_gather.c \
 	$(WOLFRAM_SOURCES)

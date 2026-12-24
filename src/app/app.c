@@ -38,6 +38,16 @@ murmur_app_create(void)
       }
    }
 
+   /* Said up front: otherwise a sign-in that is gone on the next start looks
+    * like a fault in it. */
+   if (murmur_userdata_status() == MURMUR_USERDATA_NO_USER) {
+      murmur_app_set_notice(app, "Console user not identified, so your sign-in "
+                                 "will not be saved.", true);
+   } else if (murmur_userdata_status() == MURMUR_USERDATA_NO_STORAGE) {
+      murmur_app_set_notice(app, "No folder on the SD card for this user, so "
+                                 "your sign-in will not be saved.", true);
+   }
+
    curl_version_info_data *curl_info = curl_version_info(CURLVERSION_NOW);
    snprintf(app->curl_version, sizeof(app->curl_version), "curl %s / %s",
             curl_info ? curl_info->version : "?",

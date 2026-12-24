@@ -33,6 +33,8 @@
 #include "util/log.h"
 #include "util/memreport.h"
 #include "util/paths.h"
+#include "util/user.h"
+#include "util/userdata.h"
 
 #include <SDL.h>
 #include <SDL_ttf.h>
@@ -161,6 +163,10 @@ startup(murmur_context *ctx)
       /* Not fatal: the app still boots and the diagnostics screen will say so,
        * which is more useful on hardware than a silent failure to start. */
    }
+
+   /* Before anything reads the sign-in, which belongs to whoever is using the
+    * console. Not fatal; with no user it is neither loaded nor saved. */
+   murmur_userdata_init(murmur_user_persistent_id());
 
    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_TIMER) < 0) {
       MURMUR_LOGE("SDL_Init failed: %s", SDL_GetError());

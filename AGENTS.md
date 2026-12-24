@@ -191,6 +191,10 @@ Consequences to design around:
 
 `util/memreport.c` is Cobalt's memory report without its allocation-failure hooks; `util/heap.c` reads the numbers and is console-only, so the host tests stand in for it. WUT gives newlib's malloc one block of MEM2 at start-up, so the figures come from `mallinfo` and that block's size, not from the system heap's free space. Murmur logs them at start-up, once a minute and at shutdown, and samples once a second while Diagnostics is open. The peak is the most seen by any sample, not a true high-water mark. None of the figures has been checked on a console.
 
+### Each Wii U user has their own sign-in
+
+`util/userdata.c` is Cobalt's, holding only `session.dat` and `device.key`, under `users/<n>/`. `main.c` calls `murmur_userdata_init()` before anything reads them. The first identified user adopts the files an older build left in the data root, once. With no user or no folder, `murmur_user_path()` fails and no sign-in is read or saved. Never log, show or put in a path the console's user ID; `cache/oauth_store.c` predates this and names its files after it, so never log those paths. The channel cache stays shared, keyed by account. Not run on a console.
+
 ### Font
 
 `romfs/font.ttf` is **M PLUS Rounded 1c Medium** (OFL-1.1, text in `romfs/OFL.txt`): a rounded face close to the Wii U menu's, with Japanese built in. Murmur uses bundled fonts only, never the console's system fonts. `romfs/fallback.ttf` is Noto Emoji (monochrome, OFL-1.1) and covers codepoints it lacks (emoji); see `romfs/FONTS.md`.

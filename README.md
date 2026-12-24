@@ -103,6 +103,18 @@ still the better way.
 Either way, the seed belongs to one console. It is never shipped in a release,
 never shared between consoles, and Murmur rotates it on every start.
 
+## Who is signed in
+
+Each Wii U user on a console has their own app-password sign-in, in
+`sd:/wiiu/apps/murmur/users/<n>/`. `<n>` is a number Murmur picks, not the
+console's user ID. The first user to start a version that does this takes over
+the sign-in an earlier version saved, so nobody is signed out. Start it as the
+user that sign-in belongs to. If Murmur cannot tell who is playing, it says so
+and neither loads nor saves a sign-in. Going back to an earlier version will
+look signed out. The channel cache is still shared, and is only read by the
+account that wrote it. None of this protects against someone who reads the SD
+card.
+
 ## Using
 
 [docs/guide.md](docs/guide.md) walks through every screen. In short: sign in
