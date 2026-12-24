@@ -405,7 +405,7 @@ static murmur_job_result
 run_job(murmur_job_kind kind, const murmur_job_input *in, murmur_auth_state *state)
 {
    const murmur_job_result r = run_job_kind(kind, in, state);
-   if (r.ok && *state == MURMUR_AUTH_SIGNED_IN &&
+   if (r.ok && *state == MURMUR_AUTH_SIGNED_IN && murmur_session_store_exists() &&
        (kind == MURMUR_JOB_LOGIN ||
         kind == MURMUR_JOB_OAUTH ||
         kind == MURMUR_JOB_RESUME ||
