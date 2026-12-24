@@ -150,6 +150,31 @@ murmur_session_run_spaces(const murmur_job_input *in, murmur_job_result *r,
 
 /* --- Channels --- */
 
+/* Carry the last-known unread markers of `community` onto a fresh list: from the
+ * list in memory while it is still that Space's, else from its cache, because
+ * another Space can be opened while this job runs. With neither, no markers. */
+static void
+keep_last_markers(const char *community, murmur_channel_list *list)
+{
+   char account[MURMUR_DID_MAX];
+   SDL_LockMutex(g_session.lock);
+   const bool shown = strcmp(g_session.channels.community, community) == 0;
+   if (shown) {
+      murmur_colibri_keep_unread(list, &g_session.channels);
+   }
+   snprintf(account, sizeof account, "%s", g_session.did);
+   SDL_UnlockMutex(g_session.lock);
+   if (shown) {
+      return;
+   }
+
+   murmur_channel_list *last = malloc(sizeof(*last));
+   if (last && murmur_colibri_cache_load_channels(account, community, last)) {
+      murmur_colibri_keep_unread(list, last);
+   }
+   free(last);
+}
+
 void
 murmur_session_run_channels(const murmur_job_input *in, murmur_job_result *r,
                             murmur_auth_state *state)
@@ -197,8 +222,9 @@ murmur_session_run_channels(const murmur_job_input *in, murmur_job_result *r,
    wf_response_free(&resp);
 
    /* Unread state is a third read, also best effort: without it the list
-    * simply shows no markers, which is never shown as an error. Cursors are
-    * written separately, once messages have been seen on the TV. */
+    * keeps its last-known markers, and that is never shown as an error.
+    * Cursors are written separately, once messages have been seen on the TV. */
+   keep_last_markers(in->target, list);
    const wf_xrpc_param unread_params[] = {
       { "community", in->target },
       { "limit", "64" },
@@ -207,9 +233,9 @@ murmur_session_run_channels(const murmur_job_input *in, murmur_job_result *r,
       call(ROUTE_APPVIEW, MURMUR_NSID_LIST_UNREAD, unread_params, 2, NULL, &resp);
    publish_after();
    if (ust != WF_OK) {
-      MURMUR_LOGW("colibri: unread state unavailable (status %d), no markers", (int) ust);
+      MURMUR_LOGW("colibri: unread state unavailable (status %d), markers kept", (int) ust);
    } else if (!murmur_colibri_apply_unread(resp.body, resp.body_len, list)) {
-      MURMUR_LOGW("colibri: unread response unreadable, no markers");
+      MURMUR_LOGW("colibri: unread response unreadable, markers kept");
    }
    wf_response_free(&resp);
 

@@ -316,6 +316,14 @@ bool murmur_colibri_apply_categories(const char *json, size_t len, murmur_channe
  */
 bool murmur_colibri_apply_unread(const char *json, size_t len, murmur_channel_list *list);
 
+/*
+ * Give each channel in `list` the marker the same channel has in `last`, matched
+ * on canonical space refs. A channel `last` does not have keeps its own. Run on
+ * a freshly parsed list before murmur_colibri_apply_unread, so a failed or
+ * unreadable unread read leaves the last-known markers in place.
+ */
+void murmur_colibri_keep_unread(murmur_channel_list *list, const murmur_channel_list *last);
+
 /* The read cursor a message stands for: its placement, else (when it has none)
  * its record key, as Colibri's placementOf does. "" when that is not a TID. */
 const char *murmur_colibri_message_placement(const murmur_message *msg);

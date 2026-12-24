@@ -756,6 +756,21 @@ murmur_colibri_apply_unread(const char *json, size_t len, murmur_channel_list *l
    return true;
 }
 
+void
+murmur_colibri_keep_unread(murmur_channel_list *list, const murmur_channel_list *last)
+{
+   if (!list || !last) {
+      return;
+   }
+   for (int i = 0; i < list->count; i++) {
+      const int at = find_channel(last, list->items[i].space);
+      if (at >= 0) {
+         list->items[i].unread = last->items[at].unread;
+         list->items[i].mentions = last->items[at].mentions;
+      }
+   }
+}
+
 /* --- read cursors --- */
 
 /* A TID: thirteen characters of the sortable base32 alphabet. */

@@ -1159,6 +1159,47 @@ test_colibri_unread(void)
 }
 
 static void
+test_colibri_keep_unread(void)
+{
+   begin("Colibri: unread markers survive a failed read");
+   /* The last-known list is in another order, has a channel that has since
+    * gone and lacks one that is new. */
+   murmur_channel_list last;
+   const char *before =
+      "{\"channels\":["
+      "{\"space\":\"" CH_CANON "gone\",\"name\":\"gone\"},"
+      "{\"space\":\"" CH_CANON "b\",\"name\":\"b\"},"
+      "{\"space\":\"" CH_CANON "a\",\"name\":\"a\"}]}";
+   CHECK(murmur_colibri_parse_channels(before, strlen(before), "did:plc:owner", &last));
+   const char *status =
+      "{\"statuses\":["
+      "{\"channel\":\"" CH_CANON "gone\",\"hasUnread\":true,\"unreadMentions\":7},"
+      "{\"channel\":\"" CH_CANON "a\",\"hasUnread\":true,\"unreadMentions\":3},"
+      "{\"channel\":\"" CH_CANON "b\",\"hasUnread\":true,\"unreadMentions\":0}]}";
+   CHECK(murmur_colibri_apply_unread(status, strlen(status), &last));
+
+   murmur_channel_list fresh;
+   const char *after =
+      "{\"channels\":["
+      "{\"space\":\"" CH_CANON "a\",\"name\":\"a\"},"
+      "{\"space\":\"" CH_CANON "b\",\"name\":\"b\"},"
+      "{\"space\":\"" CH_CANON "new\",\"name\":\"new\"}]}";
+   CHECK(murmur_colibri_parse_channels(after, strlen(after), "did:plc:owner", &fresh));
+   murmur_colibri_keep_unread(&fresh, &last);
+   CHECK(fresh.items[0].unread && fresh.items[0].mentions == 3);
+   CHECK(fresh.items[1].unread && fresh.items[1].mentions == 0);
+   CHECK(!fresh.items[2].unread && fresh.items[2].mentions == 0);
+
+   /* An unreadable reply keeps them; a readable one has the last word. */
+   CHECK(!murmur_colibri_apply_unread("{\"nope\":1}", 10, &fresh));
+   CHECK(fresh.items[0].unread && fresh.items[0].mentions == 3);
+   const char *empty = "{\"statuses\":[]}";
+   CHECK(murmur_colibri_apply_unread(empty, strlen(empty), &fresh));
+   CHECK(!fresh.items[0].unread && fresh.items[0].mentions == 0);
+   CHECK(!fresh.items[1].unread);
+}
+
+static void
 test_colibri_read_cursors(void)
 {
    begin("Colibri: read cursors");
@@ -1812,6 +1853,7 @@ main(int argc, char **argv)
    test_colibri_channels();
    test_colibri_categories();
    test_colibri_unread();
+   test_colibri_keep_unread();
    test_colibri_messages();
    test_colibri_read_cursors();
    test_readmark();
