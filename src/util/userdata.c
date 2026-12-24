@@ -201,6 +201,18 @@ move_file(const char *name, int profile)
    /* What the user already has wins; the older file is left where it is. An
     * older sign-in left behind like that still has to go when they sign out,
     * so it keeps the adoption pending. */
+   /* Except a key with no session beside it: it seals nothing, and keeping it
+    * would strand the older sign-in for good. */
+   if (strcmp(name, KEY_FILE) == 0 && exists(to)) {
+      char session[MURMUR_PATH_MAX];
+      char older[MURMUR_PATH_MAX];
+      if (profile_path(session, sizeof(session), profile, SESSION_FILE) &&
+          !exists(session) &&
+          murmur_data_path(older, sizeof(older), SESSION_FILE) &&
+          exists(older)) {
+         (void) remove(to); /* rename() does not replace a file on FAT */
+      }
+   }
    if (exists(to)) {
       return strcmp(name, KEY_FILE) != 0 && strcmp(name, SESSION_FILE) != 0;
    }
