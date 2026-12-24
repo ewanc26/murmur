@@ -142,7 +142,7 @@ murmur_store_key(const char *path, unsigned char key[DEVICE_KEY_SIZE], bool crea
       if (exact) {
          return true;
       }
-      MURMUR_LOGW("session store: %s is not %d bytes — regenerating", path,
+      MURMUR_LOGW("session store: a key file is not %d bytes",
                   DEVICE_KEY_SIZE);
       murmur_store_wipe(key, DEVICE_KEY_SIZE);
    }
@@ -157,7 +157,7 @@ murmur_store_key(const char *path, unsigned char key[DEVICE_KEY_SIZE], bool crea
 
    f = fopen(path, "wb");
    if (!f) {
-      MURMUR_LOGE("session store: cannot create %s", path);
+      MURMUR_LOGE("session store: cannot create a key file");
       murmur_store_wipe(key, DEVICE_KEY_SIZE);
       return false;
    }
@@ -168,7 +168,7 @@ murmur_store_key(const char *path, unsigned char key[DEVICE_KEY_SIZE], bool crea
    }
 
    if (!written) {
-      MURMUR_LOGE("session store: failed to write %s", path);
+      MURMUR_LOGE("session store: failed to write a key file");
       remove(path);
       murmur_store_wipe(key, DEVICE_KEY_SIZE);
       return false;
