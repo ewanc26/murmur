@@ -101,5 +101,9 @@ murmur_mem_log(const char *when)
    }
    char line[160];
    murmur_mem_format(&s, line, sizeof(line));
+   if (s.capacity == 0) {
+      MURMUR_LOGI("heap (%s): %s, arena unknown", when, line);
+      return;
+   }
    MURMUR_LOGI("heap (%s): %s, arena " MIB_FMT, when, line, MIB(s.capacity));
 }
