@@ -92,8 +92,9 @@ void murmur_userdata_refresh_held(void);
  * may be adopted again if theirs is later cleared. */
 bool murmur_userdata_legacy_may_return(void);
 
-/* This user's device.key is the only one that opens an older session still
- * waiting to move, so clearing this user's sign-in must keep it. */
+/* This user's device.key may be the only one that opens an older session still
+ * in the data directory, so clearing this user's sign-in must keep it. A key in
+ * the data directory does not show otherwise: it may be somebody else's. */
 bool murmur_userdata_key_seals_legacy(void);
 
 /* Test seam: make the marks fail to write. */

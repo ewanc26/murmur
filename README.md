@@ -125,7 +125,9 @@ user who ran into this has to sign in again. Diagnostics shows
 
 #### Getting a held sign-in back
 
-Do this only if you are sure the files are yours.
+Do this only if you are sure the files are yours. Before changing anything, turn
+the console off and copy the whole `sd:/wiiu/apps/murmur/` folder somewhere off
+the card.
 
 1. Note `<n>`, the number on the Profile row in Diagnostics, then turn the
    console off. Do not sign out in Murmur first: that can erase the older sign-in
@@ -137,6 +139,11 @@ Do this only if you are sure the files are yours.
    `legacy-quarantine` folder, the `<n>/legacy-refused` folder, and
    `legacy-claim`.
 4. Start Murmur as the user the sign-in belongs to.
+
+If Murmur then says the saved session could not be read, the `device.key` in
+`sd:/wiiu/apps/murmur/` was not the one for that sign-in. Turn the console off,
+put your copy of the folder back, delete that `device.key` only (not the one in
+`users/<n>/`), and follow the steps again.
 
 To discard it instead, delete `session.dat`, `session.dat.tmp` and `device.key`
 from `sd:/wiiu/apps/murmur/`.

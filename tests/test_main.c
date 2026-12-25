@@ -2855,6 +2855,39 @@ test_userdata_unwritable_marks(const char *root)
    murmur_userdata_set_marks_fail_for_test(false);
 }
 
+/* The good key is in the profile, and somebody else's is in the data directory
+ * beside the older session. */
+static void
+test_userdata_keeps_sealing_key(const char *root)
+{
+   s_current = ("per-user storage: the key that opens a waiting session is kept");
+   char dir[512];
+   char path[1024];
+   half_taken(root, "sealing-key", "session.dat", dir, sizeof(dir));
+   put_file(dir, "device.key", "their key");
+
+   /* A sign-in that fails and is cleared, then a sign-out, both keep it. */
+   sign_in("rejected.test");
+   CHECK(murmur_session_store_clear());
+   CHECK(have_file(dir, "users/0/device.key"));
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(murmur_session_store_sign_out() == MURMUR_SIGN_OUT_LEGACY_HELD);
+   CHECK(have_file(dir, "users/0/device.key"));
+   CHECK(have_file(dir, "session.dat"));
+
+   /* The documented recovery, without the root key that is not theirs. */
+   snprintf(path, sizeof(path), "%s/users/legacy-claim", dir);
+   CHECK(remove(path) == 0);
+   snprintf(path, sizeof(path), "%s/users/legacy-quarantine", dir);
+   (void) rmdir(path);
+   snprintf(path, sizeof(path), "%s/users/0/legacy-refused", dir);
+   (void) rmdir(path);
+   snprintf(path, sizeof(path), "%s/device.key", dir);
+   CHECK(remove(path) == 0);
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(signed_in_as("older.test"));
+}
+
 static void
 test_userdata(const char *root)
 {
@@ -2871,6 +2904,7 @@ test_userdata(const char *root)
    test_userdata_takeover_ends(root);
    test_userdata_rewritten_after_claim(root);
    test_userdata_unwritable_marks(root);
+   test_userdata_keeps_sealing_key(root);
    test_userdata_oauth_session(root);
    test_userdata_no_user_is_quiet(root);
    test_userdata_signout_older_only(root);
