@@ -41,7 +41,14 @@ say_left(murmur_job_result *r, murmur_sign_out_result signed_out)
    }
    char said[sizeof(r->message)];
    snprintf(said, sizeof(said), "%s", r->message[0] ? r->message : "Signed out.");
-   murmur_session_set_message(r, "%s %s", said, left);
+   /* The pointer to the README once is enough, and twice does not fit. */
+   static const char POINTER[] = ": see the README.";
+   const char *pointer = strstr(left, POINTER);
+   if (pointer && strstr(said, "see the README")) {
+      murmur_session_set_message(r, "%s %.*s.", said, (int) (pointer - left), left);
+   } else {
+      murmur_session_set_message(r, "%s %s", said, left);
+   }
 }
 
 void
