@@ -312,11 +312,12 @@ murmur_oauth_store_keep_unreadable(void)
       return MURMUR_OAUTH_KEEP_NONE;
    }
    murmur_oauth_record *probe = malloc(sizeof(*probe));
-   const bool readable = probe && murmur_oauth_store_load(probe);
-   if (probe) {
-      murmur_store_wipe(probe, sizeof(*probe));
-      free(probe);
+   if (!probe) {
+      return MURMUR_OAUTH_KEEP_STUCK; /* not known to be unreadable: move nothing */
    }
+   const bool readable = murmur_oauth_store_load(probe);
+   murmur_store_wipe(probe, sizeof(*probe));
+   free(probe);
    if (readable) {
       return MURMUR_OAUTH_KEEP_NONE;
    }
