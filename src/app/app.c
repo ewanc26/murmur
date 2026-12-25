@@ -168,7 +168,7 @@ handle_job_result(murmur_app *app, const murmur_job_result *result)
                /* The revocation warning first; any other caveat after it. */
                snprintf(message, sizeof(message),
                         "Signed in. The erased sign-in was not revoked: check account "
-                        "settings. %s", result->message);
+                        "settings. %.110s", result->message);
                murmur_app_set_notice(app, message, true);
             } else if (result->message[0]) {
                /* Signed in, but with a caveat worth repeating verbatim. */
