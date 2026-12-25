@@ -156,10 +156,11 @@ write_id_file(const char *path, const char *tag, uint32_t id)
 /* The older session files as they were: whether each was there, how long it
  * was and a hash of it. Every save uses a fresh nonce, so a file written since
  * does not match. Not for secrecy, and never logged. */
-#define PRINTED_COUNT 2
+#define PRINTED_COUNT 3
 #define PRINT_NONE 0xFFFFFFFFu
 static const char *const PRINTED[PRINTED_COUNT] = { SESSION_FILE,
-                                                    SESSION_TMP_FILE };
+                                                    SESSION_TMP_FILE,
+                                             KEY_FILE };
 typedef struct {
    uint32_t length[PRINTED_COUNT]; /* PRINT_NONE: not there */
    uint32_t high[PRINTED_COUNT];
@@ -213,11 +214,12 @@ static bool
 format_claim(char *out, size_t out_size, uint32_t id, const signin_print *p)
 {
    const int n = snprintf(out, out_size,
-                          CLAIM_TAG " %08x %08x %08x %08x %08x %08x %08x\n",
+                          CLAIM_TAG " %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x\n",
                           (unsigned) id, (unsigned) p->length[0],
                           (unsigned) p->high[0], (unsigned) p->low[0],
                           (unsigned) p->length[1], (unsigned) p->high[1],
-                          (unsigned) p->low[1]);
+                          (unsigned) p->low[1], (unsigned) p->length[2],
+                          (unsigned) p->high[2], (unsigned) p->low[2]);
    return n > 0 && (size_t) n < out_size;
 }
 
@@ -438,13 +440,14 @@ read_claim_print(uint32_t *claimant, signin_print *print, bool *printed)
    fclose(f);
    buf[n] = '\0';
 
-   unsigned v[7];
+   unsigned v[10];
    char again[128];
    if (strncmp(buf, CLAIM_TAG " ", strlen(CLAIM_TAG " ")) != 0) {
       return read_id_file(path, CLAIM_TAG_UNPRINTED, claimant);
    }
-   if (sscanf(buf + strlen(CLAIM_TAG), " %8x %8x %8x %8x %8x %8x %8x", &v[0],
-              &v[1], &v[2], &v[3], &v[4], &v[5], &v[6]) != 7 || v[0] == 0) {
+   if (sscanf(buf + strlen(CLAIM_TAG), " %8x %8x %8x %8x %8x %8x %8x %8x %8x %8x",
+              &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7], &v[8],
+              &v[9]) != 10 || v[0] == 0) {
       return ID_FILE_BAD;
    }
    for (int i = 0; i < PRINTED_COUNT; i++) {
@@ -651,7 +654,7 @@ adopt_older_files(uint32_t user_id, int profile)
       }
       all = move_file(PERSONAL_FILES[i], profile) && all;
    }
-   if (over == 0 && !signin_waiting()) {
+   if (over == 0 && !changed && !signin_waiting()) {
       murmur_userdata_close_legacy_signin();
    }
    if (all) {
