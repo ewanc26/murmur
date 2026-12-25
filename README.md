@@ -122,8 +122,8 @@ cannot read or write that record, it does not guess: the older sign-in stays
 where it is, nobody is signed in with it, and signing out leaves it alone. The
 user who ran into this has to sign in again. Diagnostics shows
 `older sign-in held` on the Profile row. The same applies if the
-card cannot be read while the older files are first being taken over, and a later
-start does not try again by itself.
+older sign-in cannot be read while Murmur is recording who takes it over, and a
+later start does not try again by itself.
 
 #### Getting a held sign-in back
 
@@ -154,8 +154,8 @@ Delete any `session.dat.tmp`, `oauth.dat`, `oauth.tmp` or `oauth.key` there that
 then start Murmur again. If it still cannot be read, do the same with the
 `device.key` from the top of your copy.
 
-Murmur does not erase a saved session it cannot read, and does not write over
-one. It moves it, with its key, into a `kept-<number>` folder inside
+When no saved session can be read, Murmur does not erase what is there or write
+over it, unless you sign out. It moves it, with its key, into a `kept-<number>` folder inside
 `users/<n>/`; a key it has to set aside goes there too. That includes an
 unfinished save (`session.dat.tmp`), and on a card that will not rename, the
 files are copied there and the originals removed, not written over.
@@ -164,7 +164,8 @@ An OAuth sign-in that cannot be read does not stop a saved app password being
 used: Murmur says so and leaves the files where they are, in case the card reads
 them next time. A new sign-in moves them into a kept folder.
 
-Signing out leaves the kept folders alone and says so while one holds a session.
+Signing out leaves the kept folders alone and says so while one holds a session,
+unless it has another warning to give.
 Delete them by hand once you no longer need them. If power is lost while files
 are being moved, a key and its session can end up in two different folders, so
 keep them all. There is room for eight. When they are full, Murmur will not save
@@ -173,7 +174,7 @@ a new sign-in be refused, though a saved app password still works. If sign-in is
 still refused after you have deleted some, turn the console off and delete
 `oauth.dat`, `oauth.tmp` and `oauth.key` from your folder.
 
-To discard it instead, delete `session.dat`, `session.dat.tmp` and `device.key`
+To discard the older sign-in instead of recovering it, delete `session.dat`, `session.dat.tmp` and `device.key`
 from `sd:/wiiu/apps/murmur/`.
 
 Removing those marks also brings back an older sign-in that you have since
@@ -228,8 +229,9 @@ needs OAuth support in Wolfram and a relay on croft.click. See
 The session is stored encrypted on the SD card, under a key that sits beside
 it. That protects against a stray copy of the session file, not against
 someone holding the whole card. Signing out wipes the session and Murmur's
-Colibri cache. It does so even if the session cannot be read or all eight `kept-`
-folders are full: a sign-out that kept it would not be one. Folders kept earlier
+Colibri cache. The key stays only if an older sign-in still waiting on the card
+may need it, and Murmur then says that something is held. It erases the session
+even if it cannot be read or all eight `kept-` folders are full: a sign-out that kept it would not be one. Folders kept earlier
 are left alone.
 
 ### How Murmur talks to Colibri
