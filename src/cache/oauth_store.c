@@ -5,9 +5,11 @@
 #include "util/paths.h"
 #include "util/userdata.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #define MAGIC       "MURMUROA"
 #define MAGIC_LEN   8
@@ -283,4 +285,43 @@ murmur_oauth_store_clear(void)
       ok = (gone || kind == FILE_KEY) && ok;
    }
    return ok;
+}
+
+bool
+murmur_oauth_store_present(void)
+{
+   for (file_kind kind = FILE_STATE; kind <= FILE_TEMP; kind++) {
+      char path[MURMUR_PATH_MAX];
+      struct stat st;
+      if (path_for(path, sizeof(path), kind)) {
+         errno = 0;
+         /* One that will not open is still there. A folder is not a session. */
+         if (stat(path, &st) == 0 ? S_ISREG(st.st_mode) : errno != ENOENT) {
+            return true;
+         }
+      }
+   }
+   return false;
+}
+
+murmur_oauth_kept
+murmur_oauth_store_keep_unreadable(void)
+{
+   if (murmur_userdata_status() != MURMUR_USERDATA_READY ||
+       !murmur_oauth_store_present()) {
+      return MURMUR_OAUTH_KEEP_NONE;
+   }
+   murmur_oauth_record *probe = malloc(sizeof(*probe));
+   const bool readable = probe && murmur_oauth_store_load(probe);
+   if (probe) {
+      murmur_store_wipe(probe, sizeof(*probe));
+      free(probe);
+   }
+   if (readable) {
+      return MURMUR_OAUTH_KEEP_NONE;
+   }
+   /* The key first, as for an app password. */
+   static const char *const NAMES[] = { "oauth.key", "oauth.dat", "oauth.tmp" };
+   return murmur_userdata_keep_aside(NAMES, 3, NULL) ? MURMUR_OAUTH_KEEP_MOVED
+                                                     : MURMUR_OAUTH_KEEP_STUCK;
 }

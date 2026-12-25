@@ -353,8 +353,13 @@ murmur_session_run_console_oauth(const murmur_job_input *in, murmur_job_result *
       /* An earlier session this user still has would be overwritten and left
        * live on the server: revoke it first. */
       bool erased = true;
-      const bool revoked = murmur_session_forget_oauth(&erased);
-      if (!murmur_oauth_store_save(record)) {
+      murmur_oauth_kept kept;
+      const bool revoked = murmur_session_replace_oauth(&kept, &erased);
+      if (kept == MURMUR_OAUTH_KEEP_STUCK) {
+         port->revoke(record);
+         murmur_session_set_message(r, "Not signed in: an older sign-in could not be read or "
+                                       "moved aside. See the README.");
+      } else if (!murmur_oauth_store_save(record)) {
          /* Without a saved token the first refresh would fail part way. */
          port->revoke(record);
          murmur_session_set_message(r, "The session could not be saved to the SD card.%s%s",
@@ -373,7 +378,9 @@ murmur_session_run_console_oauth(const murmur_job_input *in, murmur_job_result *
          wipe(&legacy, sizeof(legacy));
          r->ok = true;
          *state = MURMUR_AUTH_SIGNED_IN;
-         if (!revoked) {
+         if (kept != MURMUR_OAUTH_KEEP_NONE) {
+            murmur_session_say_oauth_kept(r, kept);
+         } else if (!revoked) {
             murmur_session_set_message(r, "Signed in. Your earlier session was not revoked: "
                                           "remove it in your account settings.");
          } else if (!grant.send_appview && !grant.send_pds) {
@@ -393,7 +400,7 @@ bool
 murmur_session_resume_oauth(murmur_job_result *r, murmur_auth_state *state)
 {
    const murmur_oauth_port *port = usable_port();
-   if (!port || !murmur_oauth_store_exists()) {
+   if (!port || !murmur_oauth_store_present()) {
       return false;
    }
    murmur_oauth_record *record = calloc(1, sizeof(*record));
@@ -436,6 +443,29 @@ murmur_session_resume_oauth(murmur_job_result *r, murmur_auth_state *state)
       free(record);
    }
    return true;
+}
+
+bool
+murmur_session_replace_oauth(murmur_oauth_kept *kept, bool *erased)
+{
+   *kept = murmur_oauth_store_keep_unreadable();
+   if (*kept == MURMUR_OAUTH_KEEP_NONE) {
+      return murmur_session_forget_oauth(erased);
+   }
+   *erased = true;
+   return false; /* it could not be read, so it could not be revoked */
+}
+
+void
+murmur_session_say_oauth_kept(murmur_job_result *r, murmur_oauth_kept kept)
+{
+   if (kept == MURMUR_OAUTH_KEEP_MOVED) {
+      murmur_session_set_message(r, "Signed in. An unreadable sign-in is kept on the card, "
+                                    "not revoked: see account settings.");
+   } else if (kept == MURMUR_OAUTH_KEEP_STUCK) {
+      murmur_session_set_message(r, "Signed in. An unreadable sign-in is still on the card, "
+                                    "not revoked: see the README.");
+   }
 }
 
 bool

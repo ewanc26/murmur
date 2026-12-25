@@ -928,6 +928,64 @@ test_session(const char *root)
       CHECK(murmur_session_store_clear());
    }
 
+   /* A new sign-in keeps one that cannot be read, and its key, aside. */
+   char kept_dat[512], kept_key[512], live_key[512];
+   CHECK(murmur_user_path(kept_dat, sizeof(kept_dat), "kept-0/oauth.dat"));
+   CHECK(murmur_user_path(kept_key, sizeof(kept_key), "kept-0/oauth.key"));
+   CHECK(murmur_user_path(live_key, sizeof(live_key), "oauth.key"));
+   for (int k = 0; k < 8; k++) {
+      char name[16], old[512], command[600];
+      snprintf(name, sizeof(name), "kept-%d", k);
+      CHECK(murmur_user_path(old, sizeof(old), name));
+      snprintf(command, sizeof(command), "rm -rf '%s'", old);
+      CHECK(system(command) == 0);
+   }
+   for (int full = 0; full < 2; full++) {
+      CHECK(murmur_oauth_store_save(&out));
+      spit(dat, (const unsigned char *) "damaged", 7);
+      char kept_dir[512];
+      if (full) {
+         for (int k = 0; k < 8; k++) {
+            char name[16];
+            snprintf(name, sizeof(name), "kept-%d", k);
+            CHECK(murmur_user_path(kept_dir, sizeof(kept_dir), name));
+            (void) mkdir(kept_dir, 0777);
+         }
+      }
+      fake_reset();
+      CHECK(murmur_session_begin_console_oauth("tester.example.com"));
+      CHECK(waiting());
+      murmur_session_oauth_submit_code(MANUAL);
+      CHECK(finished(&result));
+      FILE *f = fopen(full ? dat : kept_dat, "rb");
+      char held[8] = { 0 };
+      CHECK(f && fread(held, 1, 7, f) == 7 && strcmp(held, "damaged") == 0);
+      if (f) {
+         fclose(f);
+      }
+      CHECK(access(full ? live_key : kept_key, F_OK) == 0);
+      CHECK(strstr(result.message, full ? "Not signed in" : "kept on the card") != NULL);
+      CHECK(result.ok == !full);
+      CHECK(strlen(result.message) < sizeof(result.message) - 1);
+      CHECK(murmur_userdata_has_kept() == !full);
+
+      /* Signing out erases what is live, and says what is still kept. */
+      CHECK(murmur_session_begin_logout());
+      CHECK(finished(&result));
+      CHECK(!murmur_oauth_store_exists());
+      CHECK(access(kept_dat, F_OK) == (full ? -1 : 0));
+      if (!full) {
+         CHECK(strstr(result.message, "still on the card") != NULL);
+         CHECK(remove(kept_dat) == 0 && remove(kept_key) == 0);
+      }
+      for (int k = 0; k < 8; k++) {
+         char name[16];
+         snprintf(name, sizeof(name), "kept-%d", k);
+         CHECK(murmur_user_path(kept_dir, sizeof(kept_dir), name));
+         (void) rmdir(kept_dir);
+      }
+   }
+
    /* An unknown Wii U user gets no OAuth session. */
    murmur_session_shutdown();
    murmur_test_set_user(0);
