@@ -38,6 +38,7 @@ typedef enum {
    MURMUR_SIGNIN_STAY = 0,
    MURMUR_SIGNIN_BACK,       /* the user backed out of the screen */
    MURMUR_SIGNIN_SUBMIT,     /* the user asked to sign in */
+   MURMUR_SIGNIN_ASK_DISCARD, /* ... again, after a refusal that offers one */
 } murmur_signin_action;
 
 typedef struct {
@@ -52,6 +53,10 @@ typedef struct {
 
    char status[MURMUR_MESSAGE_MAX];
    bool status_is_error;
+   /* The last sign-in was refused over an unreadable QR-code sign-in: the next
+    * press of Sign in asks about erasing it. Never asked unprompted, so a key
+    * meant for something else cannot answer. */
+   bool offer_discard;
 
    SDL_Rect hit[MURMUR_SIGNIN_ROWS];
    bool hit_valid;

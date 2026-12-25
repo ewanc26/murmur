@@ -75,9 +75,14 @@ typedef struct {
 } murmur_job_result;
 
 /* Erase this Wii U user's unreadable QR-code sign-in files and nothing else,
- * only when the user has confirmed it. False if anything can be read, a job is
- * running, or a session file could not be erased. */
-bool murmur_session_discard_oauth(void);
+ * only when the user has confirmed it. REFUSED erases nothing: it can be read,
+ * a job is running, or it could not be checked. FAILED left a file behind. */
+typedef enum {
+   MURMUR_OAUTH_DISCARD_ERASED,
+   MURMUR_OAUTH_DISCARD_REFUSED,
+   MURMUR_OAUTH_DISCARD_FAILED,
+} murmur_oauth_discard;
+murmur_oauth_discard murmur_session_discard_oauth(void);
 
 /*
  * Brings up the session layer: locates the bundled CA bundle and starts the

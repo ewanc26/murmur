@@ -463,8 +463,8 @@ murmur_session_say_oauth_kept(murmur_job_result *r, murmur_oauth_kept kept)
                                     "not revoked: see account settings.");
    } else if (kept == MURMUR_OAUTH_KEEP_STUCK) {
       r->can_discard = true;
-      murmur_session_set_message(r, "Not signed in: your unreadable QR-code sign-in could "
-                                    "not be moved aside.");
+      murmur_session_set_message(r, "Not signed in: an unreadable QR-code sign-in is in "
+                                    "the way. Press Sign in again to erase it.");
    }
 }
 
@@ -497,13 +497,16 @@ murmur_session_forget_oauth(bool *erased)
    return revoked;
 }
 
-bool
+murmur_oauth_discard
 murmur_session_discard_oauth(void)
 {
    /* The worker reads and writes these files while it has a job. */
-   if (murmur_session_busy() || !murmur_oauth_store_discard_unreadable()) {
-      return false;
+   if (murmur_session_busy()) {
+      return MURMUR_OAUTH_DISCARD_REFUSED;
    }
-   MURMUR_LOGI("session: erased an unreadable OAuth session, as asked");
-   return true;
+   const murmur_oauth_discard done = murmur_oauth_store_discard_unreadable();
+   if (done == MURMUR_OAUTH_DISCARD_ERASED) {
+      MURMUR_LOGI("session: erased an unreadable OAuth session, as asked");
+   }
+   return done;
 }

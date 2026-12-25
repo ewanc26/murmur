@@ -162,7 +162,12 @@ handle_job_result(murmur_app *app, const murmur_job_result *result)
             murmur_signin_set_status(&app->signin, "", false);
 
             char message[MURMUR_MESSAGE_MAX];
-            if (result->message[0]) {
+            const bool erased_one = app->erased_sign_in;
+            app->erased_sign_in = false;
+            if (!result->message[0] && erased_one) {
+               murmur_app_set_notice(app, "Signed in. The erased sign-in was not revoked: "
+                                          "check account settings.", true);
+            } else if (result->message[0]) {
                /* Signed in, but with a caveat worth repeating verbatim. */
                snprintf(message, sizeof(message), "%s", result->message);
                murmur_app_set_notice(app, message, true);
@@ -174,9 +179,7 @@ handle_job_result(murmur_app *app, const murmur_job_result *result)
             murmur_app_open_spaces(app);
          } else {
             murmur_signin_set_status(&app->signin, result->message, true);
-            if (result->can_discard && app->screen == MURMUR_SCREEN_SIGN_IN) {
-               murmur_signin_ask_discard(&app->popup);
-            }
+            app->signin.offer_discard = result->can_discard;
          }
          break;
 
@@ -244,13 +247,20 @@ popup_choose(murmur_app *app, int index)
       MURMUR_LOGI("app: signing out");
       murmur_session_begin_logout();
    } else if (kind == MURMUR_POPUP_DISCARD_OAUTH) {
-      if (murmur_session_discard_oauth()) {
-         murmur_app_submit_signin(app);
-      } else {
-         murmur_signin_set_status(&app->signin,
-                                  "Not erased, so not signed in. Turn the console off and "
-                                  "delete oauth.dat, oauth.tmp and oauth.key from your folder.",
-                                  true);
+      switch (murmur_session_discard_oauth()) {
+         case MURMUR_OAUTH_DISCARD_ERASED:
+            app->erased_sign_in = true;
+            murmur_app_submit_signin(app);
+            break;
+         case MURMUR_OAUTH_DISCARD_REFUSED:
+            murmur_signin_set_status(&app->signin,
+                                     "Nothing was erased. Restart Murmur and try again.", true);
+            break;
+         case MURMUR_OAUTH_DISCARD_FAILED:
+            murmur_signin_set_status(&app->signin,
+                                     "Not erased. Turn the console off and delete the oauth "
+                                     "files in users/<n>/: see the README.", true);
+            break;
       }
    }
 }

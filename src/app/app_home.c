@@ -235,6 +235,10 @@ murmur_app_update_signin(murmur_app *app, const murmur_input *in)
          murmur_app_submit_signin(app);
          break;
 
+      case MURMUR_SIGNIN_ASK_DISCARD:
+         murmur_signin_ask_discard(&app->popup);
+         break;
+
       case MURMUR_SIGNIN_STAY:
       default:
          break;

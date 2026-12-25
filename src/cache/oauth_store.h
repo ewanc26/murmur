@@ -11,6 +11,7 @@
  */
 
 #include "atproto/oauth_port.h"
+#include "atproto/session.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -37,9 +38,9 @@ typedef enum {
    MURMUR_OAUTH_KEEP_STUCK,
 } murmur_oauth_kept;
 murmur_oauth_kept murmur_oauth_store_keep_unreadable(void);
-/* Erase one that cannot be read. False, with the key left, if a session file
- * could not be erased, and false with nothing touched if it can be read. */
-bool murmur_oauth_store_discard_unreadable(void);
+/* Erase one that cannot be read, key last. FAILED if any of the three is left;
+ * the key stays while a session file does. REFUSED erases nothing. */
+murmur_oauth_discard murmur_oauth_store_discard_unreadable(void);
 
 #ifdef __cplusplus
 }
