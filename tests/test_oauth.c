@@ -776,6 +776,28 @@ test_session(const char *root)
       CHECK(murmur_oauth_store_clear());
    }
 
+   /* Everything left behind at once still fits, down to the last sentence. */
+   char folder[512], kept[512];
+   CHECK(murmur_user_path(folder, sizeof(folder), "kept-0"));
+   CHECK(murmur_user_path(kept, sizeof(kept), "kept-0/session.dat"));
+   (void) mkdir(folder, 0777);
+   for (int revocable = 0; revocable < 2; revocable++) {
+      fake.revoke = revocable ? MURMUR_OAUTH_OK : MURMUR_OAUTH_UNREACHABLE;
+      spit(kept, (const unsigned char *) "kept", 4);
+      CHECK(murmur_oauth_store_save(&out));
+      CHECK(chmod(stuck, 0400) == 0);
+      CHECK(murmur_session_begin_logout());
+      CHECK(finished(&result));
+      CHECK(strstr(result.message, "could not be erased and may return: see the README."));
+      CHECK(strstr(result.message, "could not be read is still on the card"));
+      const size_t n = strlen(result.message);
+      CHECK(n > 0 && result.message[n - 1] == '.');
+      CHECK(chmod(stuck, 0600) == 0);
+      CHECK(murmur_oauth_store_clear());
+   }
+   CHECK(remove(kept) == 0 && rmdir(folder) == 0);
+   fake.revoke = MURMUR_OAUTH_UNREACHABLE;
+
    /* One that will not even open is not taken for gone. */
    CHECK(murmur_oauth_store_save(&out));
    CHECK(chmod(stuck, 0000) == 0);
