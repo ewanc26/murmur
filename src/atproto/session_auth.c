@@ -258,7 +258,8 @@ murmur_session_run_resume(murmur_job_result *r, murmur_auth_state *state)
       if (murmur_session_store_exists()) {
          MURMUR_LOGW("session: stored credentials could not be decoded, clearing");
          murmur_session_store_clear();
-         murmur_session_set_message(r, "The saved session could not be read. Sign in again.");
+         murmur_session_set_message(r, "The saved session could not be read, and was not "
+                                       "erased. Sign in again.");
       } else {
          murmur_session_set_message(r, "No saved session was found.");
       }
