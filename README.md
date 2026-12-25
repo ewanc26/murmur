@@ -300,6 +300,27 @@ CA bundle into `romfs/cacert.pem`. It is not committed, because a stale copy
 would fail on the console months later looking like a network fault.
 `make cacert` refreshes it.
 
+By default the build keeps only the roots listed in
+[`tools/fetch_cacert.sh`](tools/fetch_cacert.sh), because parsing the whole set
+on every connection is slow on a Wii U. A listed root that Mozilla has dropped
+is left out, and the script names it when it fetches the set.
+
+For a server whose certificates come from somewhere else, keep Mozilla's whole
+set. A bundle already fetched is reused, so fetch it again and then rebuild:
+
+```sh
+make clean
+MURMUR_CACERT_FULL=1 make cacert
+make
+```
+
+HTTPS goes over TLS 1.2, using devkitPro's curl and mbedTLS (2.28.8 when last
+checked, 25 December 2026). That mbedTLS build has P-384, SHA-384 and RSA
+enabled, so it has what certificate authorities moving off P-256 need.
+
+**Known limit:** it has no TLS 1.3 and no post-quantum (ML-KEM) key exchange, so
+neither does Murmur. A server that required either could not be reached.
+
 ## Testing
 
 ```sh
