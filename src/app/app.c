@@ -258,7 +258,8 @@ popup_choose(murmur_app *app, int index)
             break;
          case MURMUR_OAUTH_DISCARD_REFUSED:
             murmur_signin_set_status(&app->signin,
-                                     "Nothing was erased. Restart Murmur and try again.", true);
+                                     "Nothing erased. Restart and retry. If it repeats, delete the "
+                                     "oauth files in users/<n>/: see the README.", true);
             break;
          case MURMUR_OAUTH_DISCARD_FAILED:
             murmur_signin_set_status(&app->signin,
