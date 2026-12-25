@@ -22,7 +22,7 @@ the GitHub release notes, so keep the `## [x.y.z] - date` headings exact.
 
 - A half-erased earlier sign-in is no longer moved into your folder or reported as held. ([#60](https://github.com/ewanc26/murmur/pull/60))
 
-- A saved session that cannot be read is now kept on the card, with its key, instead of being erased or written over. Signing out still erases it, and says when a kept copy is left on the card. ([#59](https://github.com/ewanc26/murmur/pull/59))
+- A saved session that cannot be read is now kept on the card, with its key, instead of being erased or written over. Signing out erases one still in your folder but not kept copies, and says they are there unless it has another warning to give. ([#59](https://github.com/ewanc26/murmur/pull/59))
 
 - A failed sign-in or a sign-out no longer erases the key that an earlier sign-in still waiting on the card needs. ([#58](https://github.com/ewanc26/murmur/pull/58))
 
