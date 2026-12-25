@@ -155,7 +155,7 @@ then start Murmur again. If it still cannot be read, do the same with the
 `device.key` from the top of your copy.
 
 When no saved session can be read, Murmur does not erase what is there or write
-over it, unless you sign out. It moves it, with its key, into a `kept-<number>` folder inside
+over it, unless you sign out or agree to erase it. It moves it, with its key, into a `kept-<number>` folder inside
 `users/<n>/`; a key it has to set aside goes there too. That includes an
 unfinished save (`session.dat.tmp`), and on a card that will not rename, the
 files are copied there and the originals removed, not written over.
@@ -172,8 +172,8 @@ keep them all. There is room for eight. When they are full, Murmur will not save
 a new sign-in over an unreadable one, and a QR-code one that cannot be moved makes
 a new sign-in be refused, though a saved app password still works.
 
-When that happens, Murmur asks whether to erase your unreadable QR-code sign-in.
-Cancel is chosen to begin with. If you agree, it erases only `oauth.dat`,
+When that happens, press Sign in again and Murmur asks whether to erase your
+unreadable QR-code sign-in. Cancel is chosen to begin with. If you agree, it erases only `oauth.dat`,
 `oauth.tmp` and `oauth.key` from your own folder, leaves saved app passwords,
 kept folders and other users' files alone, and then tries the sign-in again,
 which may mean approving it on your phone a second time. The erased sign-in is

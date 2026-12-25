@@ -230,6 +230,10 @@ murmur_signin_update(murmur_signin *s, const murmur_input *in)
     * available makes direct PDS sign-in and older self-hosted setups continue
     * to work without a second screen.
     */
+   if (s->offer_discard) {
+      s->offer_discard = false; /* cancelling means a plain try next time */
+      return MURMUR_SIGNIN_ASK_DISCARD;
+   }
    return MURMUR_SIGNIN_SUBMIT;
 }
 

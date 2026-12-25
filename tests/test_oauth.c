@@ -982,12 +982,18 @@ test_session(const char *root)
 
          /* One that cannot be erased keeps its key, and nothing proceeds. */
          CHECK(chmod(dat, 0400) == 0);
-         CHECK(!murmur_session_discard_oauth());
+         CHECK(murmur_session_discard_oauth() == MURMUR_OAUTH_DISCARD_FAILED);
          CHECK(access(dat, F_OK) == 0 && access(live_key, F_OK) == 0);
          CHECK(chmod(dat, 0600) == 0);
          spit(dat, (const unsigned char *) "damaged", 7);
 
-         CHECK(murmur_session_discard_oauth());
+         /* Nor is it done while the key will not go: half-erased, it is zeros. */
+         CHECK(chmod(live_key, 0400) == 0);
+         CHECK(murmur_session_discard_oauth() == MURMUR_OAUTH_DISCARD_FAILED);
+         CHECK(access(live_key, F_OK) == 0);
+         CHECK(chmod(live_key, 0600) == 0);
+         spit(dat, (const unsigned char *) "damaged", 7);
+         CHECK(murmur_session_discard_oauth() == MURMUR_OAUTH_DISCARD_ERASED);
          CHECK(!murmur_oauth_store_present() && access(live_key, F_OK) != 0);
          CHECK(access(password, F_OK) == 0 && access(device, F_OK) == 0);
          CHECK(access(earlier, F_OK) == 0);
@@ -1002,7 +1008,7 @@ test_session(const char *root)
          murmur_session_oauth_submit_code(MANUAL);
          CHECK(finished(&result) && result.ok && !result.can_discard);
          /* One that can be read is never discarded. */
-         CHECK(!murmur_session_discard_oauth());
+         CHECK(murmur_session_discard_oauth() == MURMUR_OAUTH_DISCARD_REFUSED);
          CHECK(murmur_oauth_store_present());
          CHECK(remove(earlier) == 0);
          murmur_session_store_clear();
@@ -1024,6 +1030,16 @@ test_session(const char *root)
          (void) rmdir(kept_dir);
       }
    }
+
+   /* Nothing is asked unprompted: only the next press of Sign in does, once. */
+   murmur_signin asked;
+   murmur_signin_init(&asked);
+   snprintf(asked.identifier, sizeof(asked.identifier), "tester.example.com");
+   asked.focus = MURMUR_SIGNIN_ROWS - 1;
+   asked.offer_discard = true;
+   const murmur_input go = press(MURMUR_BTN_CONFIRM);
+   CHECK(murmur_signin_update(&asked, &go) == MURMUR_SIGNIN_ASK_DISCARD);
+   CHECK(murmur_signin_update(&asked, &go) == MURMUR_SIGNIN_SUBMIT);
 
    /* Cancel is first, so a second press of A does not erase. */
    static murmur_popup popup;

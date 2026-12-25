@@ -48,6 +48,7 @@ struct murmur_app {
    murmur_channels_view channels;
    murmur_channel_view channel;
    murmur_popup popup;
+   bool erased_sign_in; /* one was discarded unrevoked: say so once signed in */
    /* Over everything, on both surfaces, while open. */
    murmur_imageview imageview;
 

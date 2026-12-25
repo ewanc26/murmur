@@ -327,21 +327,21 @@ murmur_oauth_store_keep_unreadable(void)
                                                      : MURMUR_OAUTH_KEEP_STUCK;
 }
 
-bool
+murmur_oauth_discard
 murmur_oauth_store_discard_unreadable(void)
 {
    if (murmur_userdata_status() != MURMUR_USERDATA_READY) {
-      return false;
+      return MURMUR_OAUTH_DISCARD_REFUSED;
    }
    murmur_oauth_record *probe = malloc(sizeof(*probe));
    if (!probe) {
-      return false;
+      return MURMUR_OAUTH_DISCARD_REFUSED;
    }
    const bool readable = murmur_oauth_store_load(probe);
    murmur_store_wipe(probe, sizeof(*probe));
    free(probe);
    if (readable) {
-      return false;
+      return MURMUR_OAUTH_DISCARD_REFUSED;
    }
    /* The session files first: the key goes only once both are gone. */
    bool gone = true;
@@ -350,8 +350,9 @@ murmur_oauth_store_discard_unreadable(void)
       gone = path_for(path, sizeof(path), kind) && murmur_store_shred(path) && gone;
    }
    char key_path[MURMUR_PATH_MAX];
-   if (gone && path_for(key_path, sizeof(key_path), FILE_KEY)) {
-      (void) murmur_store_shred(key_path); /* a key left alone signs nobody in */
-   }
-   return gone;
+   /* A half-erased key is zeros of the right length, which the next save would
+    * seal with: it has to go too. */
+   gone = gone && path_for(key_path, sizeof(key_path), FILE_KEY) &&
+          murmur_store_shred(key_path);
+   return gone ? MURMUR_OAUTH_DISCARD_ERASED : MURMUR_OAUTH_DISCARD_FAILED;
 }
