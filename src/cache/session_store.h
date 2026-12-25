@@ -74,7 +74,9 @@ bool murmur_session_store_exists(void);
 
 /*
  * Wipe this user's saved sign-in, and nothing outside their own folder. This is
- * what every automatic failure uses.
+ * what every automatic failure uses. A session that cannot be read is moved into
+ * a `kept-<k>` folder with its key instead; false if that could not be done, and
+ * then nothing was erased.
  */
 bool murmur_session_store_clear(void);
 
@@ -82,6 +84,7 @@ typedef enum {
    MURMUR_SIGN_OUT_DONE = 0,
    MURMUR_SIGN_OUT_LEGACY_HELD,   /* an unverified older sign-in was left */
    MURMUR_SIGN_OUT_LEGACY_UNSAFE, /* left, and it could not be marked */
+   MURMUR_SIGN_OUT_KEPT,          /* a session that could not be read is kept */
    MURMUR_SIGN_OUT_FAILED,        /* a file could not be erased */
 } murmur_sign_out_result;
 

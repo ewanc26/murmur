@@ -311,6 +311,43 @@ murmur_store_crypt(const unsigned char key[DEVICE_KEY_SIZE],
    return true;
 }
 
+/* There is a session file, and neither it nor a finished save can be read: a
+ * wrong key, damage or the card. Which of those cannot be told. */
+static bool
+holds_unreadable_session(void)
+{
+   static const char *const NAMES[] = { SESSION_FILE, SESSION_TMP_FILE };
+   char path[MURMUR_PATH_MAX];
+   struct stat st;
+   bool present = false;
+   for (size_t i = 0; i < sizeof(NAMES) / sizeof(NAMES[0]); i++) {
+      if (murmur_user_path(path, sizeof(path), NAMES[i])) {
+         errno = 0;
+         /* A directory in the way holds no sign-in. */
+         present = (stat(path, &st) == 0 ? S_ISREG(st.st_mode) : errno != ENOENT) ||
+                   present;
+      }
+   }
+   if (!present) {
+      return false;
+   }
+   static murmur_stored_session probe;
+   const bool readable = murmur_session_store_load(&probe);
+   murmur_store_wipe(&probe, sizeof(probe));
+   return !readable;
+}
+
+/* Keep what cannot be read. `keep_key` leaves device.key in place too, for an
+ * older session that only it can open. */
+static bool
+keep_unreadable(bool keep_key)
+{
+   static const char *const NAMES[] = { SESSION_FILE, SESSION_TMP_FILE,
+                                        DEVICE_KEY_FILE };
+   return murmur_userdata_keep_aside(NAMES, keep_key ? 2 : 3,
+                                    keep_key ? DEVICE_KEY_FILE : NULL);
+}
+
 /* --- public API --- */
 
 bool
@@ -322,6 +359,14 @@ murmur_session_store_save(const murmur_stored_session *session)
 
    char path[MURMUR_PATH_MAX];
    char tmp[MURMUR_PATH_MAX];
+   /* Writing over a session that cannot be read would erase it. */
+   if (holds_unreadable_session() &&
+       !keep_unreadable(murmur_userdata_key_seals_legacy())) {
+      MURMUR_LOGE("session store: an unreadable session could not be kept aside, so "
+               "nothing was written over it");
+      return false;
+   }
+
    if (!data_file(path, sizeof(path), SESSION_FILE) ||
        !data_file(tmp, sizeof(tmp), SESSION_FILE ".tmp")) {
       return false;
@@ -559,42 +604,14 @@ clear_own(bool keep_key)
    return ok;
 }
 
-/* There is a session file, and neither it nor a finished save can be read: a
- * wrong key, damage or the card. Which of those cannot be told. */
-static bool
-holds_unreadable_session(void)
-{
-   static const char *const NAMES[] = { SESSION_FILE, SESSION_TMP_FILE };
-   char path[MURMUR_PATH_MAX];
-   struct stat st;
-   bool present = false;
-   for (size_t i = 0; i < sizeof(NAMES) / sizeof(NAMES[0]); i++) {
-      if (murmur_user_path(path, sizeof(path), NAMES[i])) {
-         errno = 0;
-         present = stat(path, &st) == 0 || errno != ENOENT || present;
-      }
-   }
-   if (!present) {
-      return false;
-   }
-   static murmur_stored_session probe;
-   const bool readable = murmur_session_store_load(&probe);
-   murmur_store_wipe(&probe, sizeof(probe));
-   return !readable;
-}
-
 bool
 murmur_session_store_clear(void)
 {
    const bool keep_key = murmur_userdata_key_seals_legacy();
    /* Every automatic failure comes through here, and what cannot be read cannot
     * be shown to be this sign-in's to erase. */
-   if (holds_unreadable_session()) {
-      static const char *const NAMES[] = { SESSION_FILE, SESSION_TMP_FILE,
-                                           DEVICE_KEY_FILE };
-      return murmur_userdata_keep_aside(NAMES, keep_key ? 2 : 3);
-   }
-   return clear_own(keep_key);
+   return holds_unreadable_session() ? keep_unreadable(keep_key)
+                                     : clear_own(keep_key);
 }
 
 /* The older sign-in in the data directory, once proven this user's. */
@@ -625,10 +642,10 @@ sign_out_result(murmur_legacy_signin legacy, bool ok)
    if (legacy == MURMUR_LEGACY_UNSAFE) {
       return MURMUR_SIGN_OUT_LEGACY_UNSAFE;
    }
-   /* What was kept aside is still on the card, and is said the same way. */
-   return legacy == MURMUR_LEGACY_HELD || murmur_userdata_has_kept()
-             ? MURMUR_SIGN_OUT_LEGACY_HELD
-             : MURMUR_SIGN_OUT_DONE;
+   if (legacy == MURMUR_LEGACY_HELD) {
+      return MURMUR_SIGN_OUT_LEGACY_HELD;
+   }
+   return murmur_userdata_has_kept() ? MURMUR_SIGN_OUT_KEPT : MURMUR_SIGN_OUT_DONE;
 }
 
 murmur_sign_out_result
