@@ -1031,6 +1031,30 @@ test_session(const char *root)
       }
    }
 
+   /* A key left as zeros by a cut-short erase is never sealed with. */
+   char zeroed[512];
+   CHECK(murmur_user_path(zeroed, sizeof(zeroed), "oauth.key"));
+   static const unsigned char ZEROS[32];
+   spit(zeroed, ZEROS, sizeof(ZEROS));
+   CHECK(murmur_oauth_store_save(&out));
+   unsigned char now_key[32] = { 0 };
+   FILE *kf = fopen(zeroed, "rb");
+   CHECK(kf && fread(now_key, 1, sizeof(now_key), kf) == sizeof(now_key) &&
+         memcmp(now_key, ZEROS, sizeof(ZEROS)) != 0);
+   if (kf) {
+      fclose(kf);
+   }
+   CHECK(murmur_oauth_store_clear());
+
+   /* One that will not even open is not known to be bad: nothing is erased. */
+   CHECK(murmur_oauth_store_save(&out));
+   spit(dat, (const unsigned char *) "damaged", 7);
+   CHECK(chmod(dat, 0000) == 0);
+   CHECK(murmur_session_discard_oauth() == MURMUR_OAUTH_DISCARD_REFUSED);
+   CHECK(chmod(dat, 0600) == 0);
+   CHECK(access(dat, F_OK) == 0 && access(zeroed, F_OK) == 0);
+   CHECK(murmur_oauth_store_clear());
+
    /* Nothing is asked unprompted: only the next press of Sign in does, once. */
    murmur_signin asked;
    murmur_signin_init(&asked);
@@ -1039,7 +1063,16 @@ test_session(const char *root)
    asked.offer_discard = true;
    const murmur_input go = press(MURMUR_BTN_CONFIRM);
    CHECK(murmur_signin_update(&asked, &go) == MURMUR_SIGNIN_ASK_DISCARD);
-   CHECK(murmur_signin_update(&asked, &go) == MURMUR_SIGNIN_SUBMIT);
+   /* After Cancel the message still says to press Sign in, so it asks again. */
+   CHECK(murmur_signin_update(&asked, &go) == MURMUR_SIGNIN_ASK_DISCARD);
+   /* Leaving the screen or changing the form drops the offer. */
+   const murmur_input leave = press(MURMUR_BTN_BACK);
+   CHECK(murmur_signin_update(&asked, &leave) == MURMUR_SIGNIN_BACK);
+   CHECK(!asked.offer_discard);
+   asked.offer_discard = true;
+   asked.focus = 1;
+   CHECK(murmur_signin_update(&asked, &go) == MURMUR_SIGNIN_STAY);
+   CHECK(!asked.offer_discard);
 
    /* Cancel is first, so a second press of A does not erase. */
    static murmur_popup popup;
