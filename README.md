@@ -177,8 +177,9 @@ unreadable QR-code sign-in. Cancel is chosen to begin with. If you agree, it era
 `oauth.tmp` and `oauth.key` from your own folder, leaves saved app passwords,
 kept folders and other users' files alone, and then tries the sign-in again,
 which may mean approving it on your phone a second time. The erased sign-in is
-not revoked, so check your account settings. If it cannot be erased, you are not
-signed in: turn the console off and delete those three files by hand.
+not revoked, so check your account settings. If it cannot be erased, or a file
+cannot be read so Murmur will not erase it, you are not signed in. Restart once;
+if it repeats, turn the console off and delete those three files by hand.
 
 To discard the older sign-in instead of recovering it, delete `session.dat`, `session.dat.tmp` and `device.key`
 from `sd:/wiiu/apps/murmur/`.
