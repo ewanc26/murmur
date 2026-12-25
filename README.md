@@ -160,7 +160,7 @@ over it, unless you sign out. It moves it, with its key, into a `kept-<number>` 
 unfinished save (`session.dat.tmp`), and on a card that will not rename, the
 files are copied there and the originals removed, not written over.
 
-An OAuth sign-in that cannot be read does not stop a saved app password being
+A QR-code sign-in that cannot be read does not stop a saved app password being
 used: Murmur says so and leaves the files where they are, in case the card reads
 them next time. A new sign-in moves them into a kept folder.
 
@@ -169,7 +169,7 @@ unless it has another warning to give.
 Delete them by hand once you no longer need them. If power is lost while files
 are being moved, a key and its session can end up in two different folders, so
 keep them all. There is room for eight. When they are full, Murmur will not save
-a new sign-in over an unreadable one, and an OAuth one that cannot be moved makes
+a new sign-in over an unreadable one, and a QR-code one that cannot be moved makes
 a new sign-in be refused, though a saved app password still works. If sign-in is
 still refused after you have deleted some, turn the console off and delete
 `oauth.dat`, `oauth.tmp` and `oauth.key` from your folder.
