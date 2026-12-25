@@ -140,10 +140,17 @@ the card.
    `legacy-claim`.
 4. Start Murmur as the user the sign-in belongs to.
 
-If Murmur then says the saved session could not be read, the `device.key` in
-`sd:/wiiu/apps/murmur/` was not the one for that sign-in. Turn the console off,
-put your copy of the folder back, delete that `device.key` only (not the one in
-`users/<n>/`), and follow the steps again.
+If Murmur then says the saved session could not be read, it picked up a key that
+does not match. Do not put the whole copy back: that would reuse an old entropy
+seed (`entropy.bin`). Turn the console off and, from your copy, put these into
+`sd:/wiiu/apps/murmur/users/<n>/` on the card:
+
+- `session.dat` and any `session.dat.tmp`, from the top of your copy;
+- `device.key` from `users/<n>/` in your copy.
+
+Delete any `session.dat.tmp`, `oauth.dat`, `oauth.tmp` or `oauth.key` there that did not come from your copy,
+then start Murmur again. If it still cannot be read, do the same with the
+`device.key` from the top of your copy.
 
 To discard it instead, delete `session.dat`, `session.dat.tmp` and `device.key`
 from `sd:/wiiu/apps/murmur/`.
