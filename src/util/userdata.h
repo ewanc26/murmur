@@ -97,6 +97,14 @@ bool murmur_userdata_legacy_may_return(void);
  * the data directory does not show otherwise: it may be somebody else's. */
 bool murmur_userdata_key_seals_legacy(void);
 
+/* Move these files from this user's folder into a new numbered folder inside
+ * it, for material that cannot be shown to be safe to erase. Files that are not
+ * there are skipped. False, with nothing erased, if any could not be moved. */
+bool murmur_userdata_keep_aside(const char *const *names, size_t count);
+
+/* This user's folder holds a session that was kept aside like that. */
+bool murmur_userdata_has_kept(void);
+
 /* Test seam: make the marks fail to write. */
 void murmur_userdata_set_marks_fail_for_test(bool fail);
 

@@ -14,6 +14,7 @@
 #include <sys/stat.h>
 
 #define SESSION_FILE "session.dat"
+#define SESSION_TMP_FILE SESSION_FILE ".tmp"
 #define DEVICE_KEY_FILE "device.key"
 
 #define DEVICE_KEY_SIZE 32   /* AES-256 */
@@ -558,10 +559,42 @@ clear_own(bool keep_key)
    return ok;
 }
 
+/* There is a session file, and neither it nor a finished save can be read: a
+ * wrong key, damage or the card. Which of those cannot be told. */
+static bool
+holds_unreadable_session(void)
+{
+   static const char *const NAMES[] = { SESSION_FILE, SESSION_TMP_FILE };
+   char path[MURMUR_PATH_MAX];
+   struct stat st;
+   bool present = false;
+   for (size_t i = 0; i < sizeof(NAMES) / sizeof(NAMES[0]); i++) {
+      if (murmur_user_path(path, sizeof(path), NAMES[i])) {
+         errno = 0;
+         present = stat(path, &st) == 0 || errno != ENOENT || present;
+      }
+   }
+   if (!present) {
+      return false;
+   }
+   static murmur_stored_session probe;
+   const bool readable = murmur_session_store_load(&probe);
+   murmur_store_wipe(&probe, sizeof(probe));
+   return !readable;
+}
+
 bool
 murmur_session_store_clear(void)
 {
-   return clear_own(murmur_userdata_key_seals_legacy());
+   const bool keep_key = murmur_userdata_key_seals_legacy();
+   /* Every automatic failure comes through here, and what cannot be read cannot
+    * be shown to be this sign-in's to erase. */
+   if (holds_unreadable_session()) {
+      static const char *const NAMES[] = { SESSION_FILE, SESSION_TMP_FILE,
+                                           DEVICE_KEY_FILE };
+      return murmur_userdata_keep_aside(NAMES, keep_key ? 2 : 3);
+   }
+   return clear_own(keep_key);
 }
 
 /* The older sign-in in the data directory, once proven this user's. */
@@ -592,7 +625,10 @@ sign_out_result(murmur_legacy_signin legacy, bool ok)
    if (legacy == MURMUR_LEGACY_UNSAFE) {
       return MURMUR_SIGN_OUT_LEGACY_UNSAFE;
    }
-   return legacy == MURMUR_LEGACY_HELD ? MURMUR_SIGN_OUT_LEGACY_HELD : MURMUR_SIGN_OUT_DONE;
+   /* What was kept aside is still on the card, and is said the same way. */
+   return legacy == MURMUR_LEGACY_HELD || murmur_userdata_has_kept()
+             ? MURMUR_SIGN_OUT_LEGACY_HELD
+             : MURMUR_SIGN_OUT_DONE;
 }
 
 murmur_sign_out_result
