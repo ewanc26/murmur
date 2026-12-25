@@ -3084,6 +3084,25 @@ test_userdata_keeps_unreadable(const char *root)
    CHECK(murmur_userdata_profile() == 1);
 }
 
+/* A wipe that was cut short leaves zeros. That is no sign-in to move in. */
+static void
+test_userdata_leaves_wiped(const char *root)
+{
+   s_current = ("per-user storage: a part-wiped session is not moved in");
+   char dir[512];
+   static const char zeros[64];
+   fresh_userdata_root(root, "wiped", dir, sizeof(dir));
+   make_older_signin(dir, "older.test");
+   spill(dir, "session.dat", zeros, sizeof(zeros));
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(have_file(dir, "session.dat"));
+   CHECK(!have_file(dir, "users/0/session.dat"));
+   CHECK(!murmur_session_store_exists());
+   /* Signing out finishes the wipe. */
+   CHECK(murmur_session_store_sign_out() == MURMUR_SIGN_OUT_DONE);
+   CHECK(!have_file(dir, "session.dat"));
+}
+
 static void
 test_userdata(const char *root)
 {
@@ -3102,6 +3121,7 @@ test_userdata(const char *root)
    test_userdata_unwritable_marks(root);
    test_userdata_keeps_sealing_key(root);
    test_userdata_keeps_unreadable(root);
+   test_userdata_leaves_wiped(root);
    test_userdata_oauth_session(root);
    test_userdata_no_user_is_quiet(root);
    test_userdata_signout_older_only(root);

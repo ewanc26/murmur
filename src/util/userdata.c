@@ -459,6 +459,23 @@ murmur_userdata_has_kept(void)
    return false;
 }
 
+/* A wipe writes zeros from the start: a session file it reached holds no
+ * sign-in. */
+static bool
+wiped(const char *path)
+{
+   static const unsigned char ZEROS[16];
+   unsigned char head[sizeof(ZEROS)];
+   FILE *f = fopen(path, "rb");
+   if (!f) {
+      return false;
+   }
+   const bool zeroed = fread(head, 1, sizeof(head), f) == sizeof(head) &&
+                       memcmp(head, ZEROS, sizeof(head)) == 0;
+   fclose(f);
+   return zeroed;
+}
+
 /* Move one older file in. True if nothing is left to do for it. */
 static bool
 move_file(const char *name, int profile)
@@ -471,6 +488,10 @@ move_file(const char *name, int profile)
    }
    if (absent(from)) {
       return true;
+   }
+   /* Left where it is, for a sign-out to finish wiping. */
+   if ((strcmp(name, SESSION_FILE) == 0) && wiped(from)) {
+      return false;
    }
    /* What the user already has wins; the older file is left where it is. An
     * older sign-in left behind like that still has to go when they sign out,
