@@ -130,12 +130,12 @@ Do this only if you are sure the files are yours.
 1. Note `<n>`, the number on the Profile row in Diagnostics, then turn the
    console off. Do not sign out in Murmur first: that can erase the older sign-in
    you are trying to get back.
-2. If you have signed in since, delete `session.dat` from
-   `sd:/wiiu/apps/murmur/users/<n>/`, or the newer sign-in wins. Leave
-   `device.key` there.
+2. If you have signed in since, delete `session.dat`, `oauth.dat`, `oauth.tmp`
+   and `oauth.key` from `sd:/wiiu/apps/murmur/users/<n>/`, where they exist, or
+   the newer sign-in wins. Leave `device.key` there.
 3. From `sd:/wiiu/apps/murmur/users/`, delete whichever of these exist: the
    `legacy-quarantine` folder, the `<n>/legacy-refused` folder, and
-   `legacy-claim` if it is damaged or the older files were rewritten.
+   `legacy-claim`.
 4. Start Murmur as the user the sign-in belongs to.
 
 To discard it instead, delete `session.dat`, `session.dat.tmp` and `device.key`
