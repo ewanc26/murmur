@@ -586,6 +586,22 @@ signin_waiting(void)
    return false;
 }
 
+/* The same, leaving aside what a wipe already reached: that replaces nothing
+ * and holds nothing, though it is still there to be removed. */
+static bool
+signin_to_replace(void)
+{
+   static const char *const NAMES[] = { SESSION_FILE, SESSION_TMP_FILE };
+   char path[MURMUR_PATH_MAX];
+   for (size_t i = 0; i < sizeof(NAMES) / sizeof(NAMES[0]); i++) {
+      if (murmur_data_path(path, sizeof(path), NAMES[i]) && !absent(path) &&
+          !wiped(path)) {
+         return true;
+      }
+   }
+   return false;
+}
+
 static bool
 has_own_signin(void)
 {
@@ -808,7 +824,7 @@ adopt_older_files(uint32_t user_id, int profile)
     * if theirs is later cleared. */
    const int over = mark_state(SIGNIN_OVER_MARK);
    const bool unchanged = signin_unchanged() == 1;
-   const bool replaced = over == 0 && has_own_signin() && signin_waiting();
+   const bool replaced = over == 0 && has_own_signin() && signin_to_replace();
    if (replaced && !refuse_mine()) {
       MURMUR_LOGW("userdata: the replaced older sign-in could not be marked");
       s_may_return = unchanged;
@@ -912,7 +928,7 @@ murmur_userdata_supersede_legacy(void)
    }
    char path[MURMUR_PATH_MAX];
    for (size_t i = 0; i < sizeof(NAMES) / sizeof(NAMES[0]); i++) {
-      if (murmur_data_path(path, sizeof(path), NAMES[i]) && !absent(path)) {
+      if (murmur_data_path(path, sizeof(path), NAMES[i]) && !absent(path) && !wiped(path)) {
          if (!refuse_mine()) {
             MURMUR_LOGW("userdata: the replaced older sign-in could not be marked");
             s_may_return = signin_unchanged() == 1;
