@@ -82,6 +82,9 @@ murmur_signin_action murmur_signin_update(murmur_signin *s, const murmur_input *
 /* Ask before erasing an unreadable QR-code sign-in. Cancel comes first, so a
  * second press of A does not erase. */
 void murmur_signin_ask_discard(murmur_popup *p);
+/* What the form does with the outcome of a confirmed erase. Whatever it was,
+ * the next press of Sign in is a plain sign-in again. */
+void murmur_signin_discarded(murmur_signin *s, murmur_oauth_discard done);
 
 void murmur_signin_draw(murmur_signin *s, murmur_render *r, murmur_surface_id surface);
 

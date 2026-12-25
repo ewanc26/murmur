@@ -646,3 +646,20 @@ murmur_signin_ask_discard(murmur_popup *p)
    murmur_popup_add(p, MURMUR_POPUP_DISCARD_OAUTH,
                     "Erase oauth.dat, oauth.tmp and oauth.key, then sign in", "");
 }
+
+void
+murmur_signin_discarded(murmur_signin *s, murmur_oauth_discard done)
+{
+   s->offer_discard = false;
+   if (done == MURMUR_OAUTH_DISCARD_REFUSED) {
+      murmur_signin_set_status(s,
+                               "Nothing erased. Restart and retry. If it repeats, delete the "
+                               "oauth files in users/<n>/: see the README.", true);
+   } else if (done == MURMUR_OAUTH_DISCARD_FAILED) {
+      murmur_signin_set_status(s,
+                               "Not erased. Turn the console off and delete the oauth files "
+                               "in users/<n>/: see the README.", true);
+   } else {
+      murmur_signin_set_status(s, "", false);
+   }
+}

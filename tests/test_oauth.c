@@ -1110,6 +1110,22 @@ test_session(const char *root)
    CHECK(murmur_signin_update(&asked, &go) == MURMUR_SIGNIN_STAY);
    CHECK(!asked.offer_discard);
 
+   /* After a confirmed erase, whatever came of it, Sign in just signs in. */
+   const murmur_oauth_discard outcomes[] = { MURMUR_OAUTH_DISCARD_ERASED,
+                                             MURMUR_OAUTH_DISCARD_REFUSED,
+                                             MURMUR_OAUTH_DISCARD_FAILED };
+   for (int i = 0; i < 3; i++) {
+      murmur_signin_init(&asked);
+      snprintf(asked.identifier, sizeof(asked.identifier), "tester.example.com");
+      asked.focus = MURMUR_SIGNIN_ROWS - 1;
+      asked.offer_discard = true;
+      murmur_signin_discarded(&asked, outcomes[i]);
+      CHECK(murmur_signin_update(&asked, &go) == MURMUR_SIGNIN_SUBMIT);
+      CHECK((asked.status[0] == '\0') == (outcomes[i] == MURMUR_OAUTH_DISCARD_ERASED));
+      CHECK((strstr(asked.status, "users/<n>/") != NULL) ==
+            (outcomes[i] != MURMUR_OAUTH_DISCARD_ERASED));
+   }
+
    /* Cancel is first, so a second press of A does not erase. */
    static murmur_popup popup;
    murmur_signin_ask_discard(&popup);
