@@ -117,6 +117,7 @@ UNIT_SOURCES := \
 	$(SRC)/app/signin.c \
 	$(SRC)/app/entropyview.c \
 	$(SRC)/ui/keyboard.c \
+	$(SRC)/ui/popup.c \
 	$(SRC)/ui/listnav.c \
 	$(SRC)/ui/imagecache.c \
 	$(SRC)/ui/imageview.c \

@@ -93,6 +93,7 @@ icon_for(murmur_popup_kind kind)
       case MURMUR_POPUP_SIGN_OUT: return MURMUR_ICON_USER;
       case MURMUR_POPUP_REFRESH:  return MURMUR_ICON_HOUSE;
       case MURMUR_POPUP_CANCEL:   return MURMUR_ICON_BACK;
+      case MURMUR_POPUP_DISCARD_OAUTH: return MURMUR_ICON_USER;
    }
    return MURMUR_ICON_LIST;
 }

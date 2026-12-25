@@ -326,3 +326,32 @@ murmur_oauth_store_keep_unreadable(void)
    return murmur_userdata_keep_aside(NAMES, 3, NULL) ? MURMUR_OAUTH_KEEP_MOVED
                                                      : MURMUR_OAUTH_KEEP_STUCK;
 }
+
+bool
+murmur_oauth_store_discard_unreadable(void)
+{
+   if (murmur_userdata_status() != MURMUR_USERDATA_READY) {
+      return false;
+   }
+   murmur_oauth_record *probe = malloc(sizeof(*probe));
+   if (!probe) {
+      return false;
+   }
+   const bool readable = murmur_oauth_store_load(probe);
+   murmur_store_wipe(probe, sizeof(*probe));
+   free(probe);
+   if (readable) {
+      return false;
+   }
+   /* The session files first: the key goes only once both are gone. */
+   bool gone = true;
+   for (file_kind kind = FILE_STATE; kind <= FILE_TEMP; kind++) {
+      char path[MURMUR_PATH_MAX];
+      gone = path_for(path, sizeof(path), kind) && murmur_store_shred(path) && gone;
+   }
+   char key_path[MURMUR_PATH_MAX];
+   if (gone && path_for(key_path, sizeof(key_path), FILE_KEY)) {
+      (void) murmur_store_shred(key_path); /* a key left alone signs nobody in */
+   }
+   return gone;
+}

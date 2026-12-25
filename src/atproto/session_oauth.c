@@ -462,8 +462,9 @@ murmur_session_say_oauth_kept(murmur_job_result *r, murmur_oauth_kept kept)
       murmur_session_set_message(r, "Signed in. An unreadable sign-in is kept on the card, "
                                     "not revoked: see account settings.");
    } else if (kept == MURMUR_OAUTH_KEEP_STUCK) {
-      murmur_session_set_message(r, "Not signed in: an older sign-in could not be read or "
-                                    "moved aside. See the README.");
+      r->can_discard = true;
+      murmur_session_set_message(r, "Not signed in: your unreadable QR-code sign-in could "
+                                    "not be moved aside.");
    }
 }
 
@@ -494,4 +495,15 @@ murmur_session_forget_oauth(bool *erased)
       revoked = false; /* something is there, and the server was not told */
    }
    return revoked;
+}
+
+bool
+murmur_session_discard_oauth(void)
+{
+   /* The worker reads and writes these files while it has a job. */
+   if (murmur_session_busy() || !murmur_oauth_store_discard_unreadable()) {
+      return false;
+   }
+   MURMUR_LOGI("session: erased an unreadable OAuth session, as asked");
+   return true;
 }

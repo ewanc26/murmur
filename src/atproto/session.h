@@ -69,7 +69,15 @@ typedef struct {
    /* Written for the user, not for a log: says what happened and what to do
     * about it. Empty on success. */
    char message[MURMUR_MESSAGE_MAX];
+   /* The sign-in was refused over an unreadable QR-code sign-in that the user
+    * may choose to erase: murmur_session_discard_oauth(). */
+   bool can_discard;
 } murmur_job_result;
+
+/* Erase this Wii U user's unreadable QR-code sign-in files and nothing else,
+ * only when the user has confirmed it. False if anything can be read, a job is
+ * running, or a session file could not be erased. */
+bool murmur_session_discard_oauth(void);
 
 /*
  * Brings up the session layer: locates the bundled CA bundle and starts the
