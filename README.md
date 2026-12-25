@@ -298,7 +298,8 @@ Wolfram boots but cannot sign in, and `make bundle` refuses to make one.
 The Wii U curl port has no certificate store, so the build fetches Mozilla's
 CA bundle into `romfs/cacert.pem`. It is not committed, because a stale copy
 would fail on the console months later looking like a network fault.
-`make cacert` refreshes it.
+`make cacert` refreshes it. If the download fails or what arrives is refused, it
+fails and the bundle you had is left as it was.
 
 By default the build keeps only the roots listed in
 [`tools/fetch_cacert.sh`](tools/fetch_cacert.sh), because parsing the whole set
@@ -306,14 +307,10 @@ on every connection is slow on a Wii U. A listed root that Mozilla has dropped
 is left out, and the script names it when it fetches the set.
 
 For a server whose certificates come from somewhere else, keep Mozilla's whole
-set. A bundle already fetched is reused, so fetch it again and then rebuild.
-Set the variable on both commands: if the first cannot fetch, the second tries
-again.
+set. A bundle already fetched is reused, so fetch it again and then rebuild:
 
 ```sh
-make clean
-MURMUR_CACERT_FULL=1 make cacert
-MURMUR_CACERT_FULL=1 make
+make clean && MURMUR_CACERT_FULL=1 make cacert && make
 ```
 
 HTTPS goes over TLS 1.2, using devkitPro's curl and mbedTLS (2.28.8 when last
