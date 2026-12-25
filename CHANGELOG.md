@@ -20,7 +20,7 @@ the GitHub release notes, so keep the `## [x.y.z] - date` headings exact.
 
 ### Fixed
 
-- A failed sign-in or a sign-out no longer erases the key that an earlier sign-in still waiting on the card needs.
+- A failed sign-in or a sign-out no longer erases the key that an earlier sign-in still waiting on the card needs. ([#58](https://github.com/ewanc26/murmur/pull/58))
 
 - The warning that an older sign-in may come back stays until Murmur can confirm that it will not, even if the SD card cannot be read for a moment. ([#56](https://github.com/ewanc26/murmur/pull/56))
 
