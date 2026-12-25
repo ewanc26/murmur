@@ -24,8 +24,19 @@ bool murmur_oauth_store_save(const murmur_oauth_record *record);
  * False, with `out` zeroed, when there is nothing readable. */
 bool murmur_oauth_store_load(murmur_oauth_record *out);
 bool murmur_oauth_store_exists(void);
+/* Also true of a file that is there but will not open. */
+bool murmur_oauth_store_present(void);
 /* Overwrite and remove. False if a session file may still be on the card. */
 bool murmur_oauth_store_clear(void);
+/* Before a new sign-in: move a session that cannot be read, and its key, into a
+ * kept folder (util/userdata.h). STUCK leaves it where it is, so nothing may be
+ * saved over it. */
+typedef enum {
+   MURMUR_OAUTH_KEEP_NONE, /* nothing unreadable */
+   MURMUR_OAUTH_KEEP_MOVED,
+   MURMUR_OAUTH_KEEP_STUCK,
+} murmur_oauth_kept;
+murmur_oauth_kept murmur_oauth_store_keep_unreadable(void);
 
 #ifdef __cplusplus
 }

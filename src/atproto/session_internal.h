@@ -11,6 +11,7 @@
  * only) and the begin_ call (on it) for its jobs.
  */
 
+#include "cache/oauth_store.h"
 #include "atproto/readqueue.h"
 #include "atproto/session.h"
 #include "atproto/oauth_code.h"
@@ -133,6 +134,9 @@ bool murmur_session_resume_oauth(murmur_job_result *r, murmur_auth_state *state)
 /* Removes this user's OAuth session. Returns false unless revocation is
  * confirmed or there was none; *erased is false if a session file may remain. */
 bool murmur_session_forget_oauth(bool *erased);
+/* The same, before a new sign-in: one that cannot be read is kept instead. */
+bool murmur_session_replace_oauth(murmur_oauth_kept *kept, bool *erased);
+void murmur_session_say_oauth_kept(murmur_job_result *r, murmur_oauth_kept kept);
 /* What a password sign-in has to add about saving and the session it replaced. */
 void murmur_session_say_signed_in(murmur_job_result *r, bool saved, bool erased,
                                   bool revoked);

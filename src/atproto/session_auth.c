@@ -115,9 +115,13 @@ murmur_session_run_login(const murmur_job_input *in, murmur_job_result *r, murmu
 
    /* Or the next start would resume it instead. */
    bool erased = true;
-   const bool revoked = murmur_session_forget_oauth(&erased);
+   murmur_oauth_kept kept;
+   const bool revoked = murmur_session_replace_oauth(&kept, &erased);
    const bool saved = murmur_session_publish();
    murmur_session_say_signed_in(r, saved, erased, revoked);
+   if (saved && erased) {
+      murmur_session_say_oauth_kept(r, kept);
+   }
 
    *state = MURMUR_AUTH_SIGNED_IN;
    r->ok = true;
@@ -236,11 +240,15 @@ murmur_session_run_oauth(const murmur_job_input *in, murmur_job_result *r, murmu
       return;
    }
    bool erased = true;
-   const bool revoked = murmur_session_forget_oauth(&erased);
+   murmur_oauth_kept kept;
+   const bool revoked = murmur_session_replace_oauth(&kept, &erased);
    const bool saved = murmur_session_publish();
    *state = MURMUR_AUTH_SIGNED_IN;
    r->ok = true;
    murmur_session_say_signed_in(r, saved, erased, revoked);
+   if (saved && erased) {
+      murmur_session_say_oauth_kept(r, kept);
+   }
    wf_oauth_pair_poll_wipe(&poll);
 }
 

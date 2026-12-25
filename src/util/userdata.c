@@ -445,7 +445,8 @@ murmur_userdata_has_kept(void)
    if (s_state != MURMUR_USERDATA_READY) {
       return false;
    }
-   static const char *const NAMES[] = { SESSION_FILE, SESSION_TMP_FILE };
+   static const char *const NAMES[] = { SESSION_FILE, SESSION_TMP_FILE,
+                                        "oauth.dat", "oauth.tmp" };
    char path[MURMUR_PATH_MAX];
    char rel[64];
    for (int k = 0; k < KEPT_MAX; k++) {
