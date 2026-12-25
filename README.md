@@ -123,12 +123,23 @@ where it is, nobody is signed in with it, and signing out leaves it alone. The
 user who ran into this has to sign in again. Diagnostics shows
 `older sign-in held` on the Profile row.
 
-To bring it back by hand, sign out, turn the console off, and delete from
-`sd:/wiiu/apps/murmur/users/` the `legacy-quarantine` folder, the
-`<n>/legacy-refused` folder, and `legacy-claim` if it is damaged. Then start
-Murmur as the user the sign-in belongs to. To discard it instead, delete
-`session.dat`, `session.dat.tmp` and `device.key` from
-`sd:/wiiu/apps/murmur/`.
+#### Getting a held sign-in back
+
+Do this only if you are sure the files are yours.
+
+1. Note `<n>`, the number on the Profile row in Diagnostics, then turn the
+   console off. Do not sign out in Murmur first: that can erase the older sign-in
+   you are trying to get back.
+2. If you have signed in since, delete `session.dat` from
+   `sd:/wiiu/apps/murmur/users/<n>/`, or the newer sign-in wins. Leave
+   `device.key` there.
+3. From `sd:/wiiu/apps/murmur/users/`, delete whichever of these exist: the
+   `legacy-quarantine` folder, the `<n>/legacy-refused` folder, and
+   `legacy-claim` if it is damaged or the older files were rewritten.
+4. Start Murmur as the user the sign-in belongs to.
+
+To discard it instead, delete `session.dat`, `session.dat.tmp` and `device.key`
+from `sd:/wiiu/apps/murmur/`.
 
 Removing those marks also brings back an older sign-in that you have since
 replaced or signed out of, if it is still on the card. Leave
@@ -148,11 +159,11 @@ Once the take-over has finished, a sign-in that an earlier version writes, for
 example after going back to it, is not moved or wiped by later versions. Delete
 those files by hand if you no longer want them.
 
-The claim also records what the older sign-in files held. If one has been
-written since, for example by someone using an earlier version before the
+The claim also records what the older sign-in files and their key held. If one
+has been written since, for example by someone using an earlier version before the
 take-over finished, Murmur cannot tell whose it is: it neither uses nor wipes
-it. If you are sure the files are yours, sign out, turn the console off, delete
-`legacy-claim` along with the marks above, then start Murmur as the user they belong to.
+it. If you are sure the files are yours, follow the steps under *Getting a held
+sign-in back* above.
 
 ## Using
 
