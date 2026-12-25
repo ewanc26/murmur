@@ -1046,6 +1046,20 @@ test_session(const char *root)
    }
    CHECK(murmur_oauth_store_clear());
 
+   /* Good files are not erased, even a save still in its temporary file. */
+   CHECK(murmur_oauth_store_save(&out));
+   char spare[512];
+   CHECK(murmur_user_path(spare, sizeof(spare), "oauth.tmp"));
+   CHECK(rename(dat, spare) == 0);
+   CHECK(murmur_session_discard_oauth() == MURMUR_OAUTH_DISCARD_REFUSED);
+   CHECK(access(spare, F_OK) == 0 && access(zeroed, F_OK) == 0);
+   /* Nor one whose key will not open. */
+   CHECK(chmod(zeroed, 0000) == 0);
+   CHECK(murmur_session_discard_oauth() == MURMUR_OAUTH_DISCARD_REFUSED);
+   CHECK(chmod(zeroed, 0600) == 0);
+   CHECK(access(spare, F_OK) == 0);
+   CHECK(murmur_oauth_store_clear());
+
    /* One that will not even open is not known to be bad: nothing is erased. */
    CHECK(murmur_oauth_store_save(&out));
    spit(dat, (const unsigned char *) "damaged", 7);

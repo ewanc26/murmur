@@ -327,38 +327,62 @@ murmur_oauth_store_keep_unreadable(void)
                                                      : MURMUR_OAUTH_KEEP_STUCK;
 }
 
-/* Every file that is there can be read to its end. */
+typedef enum {
+   PROBE_BAD,     /* read in full, and it opens nothing */
+   PROBE_GOOD,
+   PROBE_UNKNOWN, /* it could not be read: it may be fine */
+} probe_result;
+
+/* The whole of a file into `buf`. A file that is not there reads as empty. */
 static bool
-all_readable(void)
+read_whole(const char *path, unsigned char *buf, size_t cap, size_t *len)
 {
-   for (file_kind kind = FILE_STATE; kind <= FILE_KEY; kind++) {
-      char path[MURMUR_PATH_MAX];
-      struct stat st;
-      if (!path_for(path, sizeof(path), kind)) {
-         return false;
+   *len = 0;
+   errno = 0;
+   FILE *f = fopen(path, "rb");
+   if (!f) {
+      return errno == ENOENT;
+   }
+   *len = fread(buf, 1, cap, f);
+   const bool ok = !ferror(f);
+   fclose(f);
+   return ok;
+}
+
+/* Whether either session file opens. Each is read once, into memory already
+ * held, so that running short can never look like a bad file. */
+static probe_result
+probe_files(unsigned char *file, size_t cap, murmur_oauth_record *out)
+{
+   char path[MURMUR_PATH_MAX];
+   unsigned char key[MURMUR_STORE_KEY_SIZE + 1];
+   size_t key_len = 0;
+   if (!path_for(path, sizeof(path), FILE_KEY) ||
+       !read_whole(path, key, sizeof(key), &key_len)) {
+      return PROBE_UNKNOWN;
+   }
+   unsigned char any = 0;
+   for (size_t i = 0; key_len == MURMUR_STORE_KEY_SIZE && i < key_len; i++) {
+      any |= key[i];
+   }
+   probe_result result = PROBE_BAD;
+   for (file_kind kind = FILE_STATE; kind <= FILE_TEMP; kind++) {
+      size_t len = 0;
+      if (!path_for(path, sizeof(path), kind) || !read_whole(path, file, cap, &len)) {
+         result = PROBE_UNKNOWN;
+         break;
       }
-      errno = 0;
-      if (stat(path, &st) != 0) {
-         if (errno == ENOENT) {
-            continue;
-         }
-         return false;
-      }
-      FILE *f = fopen(path, "rb");
-      if (!f) {
-         return false;
-      }
-      unsigned char buf[256];
-      while (fread(buf, 1, sizeof(buf), f) == sizeof(buf)) {
-      }
-      const bool ok = !ferror(f);
-      murmur_store_wipe(buf, sizeof(buf));
-      fclose(f);
-      if (!ok) {
-         return false;
+      if (any != 0 && len >= HEADER_SIZE + 4 && memcmp(file, MAGIC, MAGIC_LEN) == 0 &&
+          file[MAGIC_LEN] == VERSION &&
+          murmur_store_crypt(key, file + MAGIC_LEN + 8, file + HEADER_SIZE,
+                             len - HEADER_SIZE) &&
+          decode(file + HEADER_SIZE, len - HEADER_SIZE, out)) {
+         result = PROBE_GOOD;
+         break;
       }
    }
-   return true;
+   murmur_store_wipe(key, sizeof(key));
+   return result;
 }
 
 murmur_oauth_discard
@@ -367,22 +391,22 @@ murmur_oauth_store_discard_unreadable(void)
    if (murmur_userdata_status() != MURMUR_USERDATA_READY) {
       return MURMUR_OAUTH_DISCARD_REFUSED;
    }
-   /* A failed load is only proof of a bad file if every file could be read and
-    * there was memory to read it into. */
-   void *room = malloc(PAYLOAD_MAX);
-   if (!room || !all_readable()) {
-      free(room);
-      return MURMUR_OAUTH_DISCARD_REFUSED;
+   const size_t cap = HEADER_SIZE + PAYLOAD_MAX;
+   unsigned char *file = malloc(cap);
+   murmur_oauth_record *probe = calloc(1, sizeof(*probe));
+   probe_result found = PROBE_UNKNOWN;
+   if (file && probe) {
+      found = probe_files(file, cap, probe);
    }
-   free(room);
-   murmur_oauth_record *probe = malloc(sizeof(*probe));
-   if (!probe) {
-      return MURMUR_OAUTH_DISCARD_REFUSED;
+   if (file) {
+      murmur_store_wipe(file, cap);
+      free(file);
    }
-   const bool readable = murmur_oauth_store_load(probe);
-   murmur_store_wipe(probe, sizeof(*probe));
-   free(probe);
-   if (readable) {
+   if (probe) {
+      murmur_store_wipe(probe, sizeof(*probe));
+      free(probe);
+   }
+   if (found != PROBE_BAD) {
       return MURMUR_OAUTH_DISCARD_REFUSED;
    }
    /* The session files first: the key goes only once both are gone. */
