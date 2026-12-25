@@ -2777,6 +2777,14 @@ test_userdata_unwritable_marks(const char *root)
    CHECK(murmur_userdata_legacy_may_return());
    CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
    CHECK(murmur_userdata_legacy_may_return()); /* found again at start-up */
+   /* A mark the card will not report on does not end the warning. */
+   char mark[1024];
+   snprintf(mark, sizeof(mark), "%s/users/0/legacy-refused", dir);
+   CHECK(symlink("legacy-refused", mark) == 0);
+   murmur_userdata_refresh_held();
+   CHECK(murmur_userdata_legacy_may_return());
+   CHECK(remove(mark) == 0);
+
    /* Once the mark can be written after all, it cannot come back. */
    murmur_userdata_set_marks_fail_for_test(false);
    murmur_userdata_supersede_legacy();
