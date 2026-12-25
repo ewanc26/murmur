@@ -357,8 +357,7 @@ murmur_session_run_console_oauth(const murmur_job_input *in, murmur_job_result *
       const bool revoked = murmur_session_replace_oauth(&kept, &erased);
       if (kept == MURMUR_OAUTH_KEEP_STUCK) {
          port->revoke(record);
-         murmur_session_set_message(r, "Not signed in: an older sign-in could not be read or "
-                                       "moved aside. See the README.");
+         murmur_session_say_oauth_kept(r, kept);
       } else if (!murmur_oauth_store_save(record)) {
          /* Without a saved token the first refresh would fail part way. */
          port->revoke(record);
@@ -414,8 +413,8 @@ murmur_session_resume_oauth(murmur_job_result *r, murmur_auth_state *state)
       const bool password = murmur_session_store_load(&other);
       wipe(&other, sizeof(other));
       if (password) {
-         murmur_session_set_message(r, "Used your app password: another saved sign-in could "
-                                       "not be read, and is still on the card.");
+         murmur_session_set_message(r, "Used your other saved sign-in: one could not be "
+                                       "read, and is still on the card.");
          free(record);
          return false;
       }
@@ -463,8 +462,8 @@ murmur_session_say_oauth_kept(murmur_job_result *r, murmur_oauth_kept kept)
       murmur_session_set_message(r, "Signed in. An unreadable sign-in is kept on the card, "
                                     "not revoked: see account settings.");
    } else if (kept == MURMUR_OAUTH_KEEP_STUCK) {
-      murmur_session_set_message(r, "Signed in. An unreadable sign-in is still on the card, "
-                                    "not revoked: see the README.");
+      murmur_session_set_message(r, "Not signed in: an older sign-in could not be read or "
+                                    "moved aside. See the README.");
    }
 }
 

@@ -66,6 +66,30 @@ new_wf_agent(const char *service)
    return agent;
 }
 
+/* An unreadable sign-in that cannot be moved aside would later be resumed over
+ * a new one, so the new one is given up. */
+static bool
+refused(murmur_job_result *r, murmur_auth_state *state, murmur_oauth_kept kept)
+{
+   if (kept != MURMUR_OAUTH_KEEP_STUCK) {
+      return false;
+   }
+   const bool revoked = wf_agent_logout(g_session.wf) == WF_OK;
+   murmur_session_teardown_agent();
+   *state = MURMUR_AUTH_SIGNED_OUT;
+   SDL_LockMutex(g_session.lock);
+   g_session.handle[0] = '\0';
+   g_session.did[0] = '\0';
+   SDL_UnlockMutex(g_session.lock);
+   murmur_session_say_oauth_kept(r, kept);
+   if (!revoked) {
+      MURMUR_LOGW("session: could not revoke the refused sign-in");
+      murmur_session_set_message(r, "Not signed in: an older sign-in is in the way. Check "
+                                    "account settings and the README.");
+   }
+   return true;
+}
+
 void
 murmur_session_run_login(const murmur_job_input *in, murmur_job_result *r, murmur_auth_state *state)
 {
@@ -117,6 +141,9 @@ murmur_session_run_login(const murmur_job_input *in, murmur_job_result *r, murmu
    bool erased = true;
    murmur_oauth_kept kept;
    const bool revoked = murmur_session_replace_oauth(&kept, &erased);
+   if (refused(r, state, kept)) {
+      return;
+   }
    const bool saved = murmur_session_publish();
    murmur_session_say_signed_in(r, saved, erased, revoked);
    if (saved && erased) {
@@ -242,6 +269,10 @@ murmur_session_run_oauth(const murmur_job_input *in, murmur_job_result *r, murmu
    bool erased = true;
    murmur_oauth_kept kept;
    const bool revoked = murmur_session_replace_oauth(&kept, &erased);
+   if (refused(r, state, kept)) {
+      wf_oauth_pair_poll_wipe(&poll);
+      return;
+   }
    const bool saved = murmur_session_publish();
    *state = MURMUR_AUTH_SIGNED_IN;
    r->ok = true;

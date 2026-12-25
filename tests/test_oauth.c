@@ -921,7 +921,7 @@ test_session(const char *root)
       memset(&said, 0, sizeof(said));
       CHECK(!murmur_session_resume_oauth(&said, &state));
       CHECK(strstr(said.message, "could not be read") != NULL);
-      CHECK(strstr(said.message, "app password") != NULL);
+      CHECK(strstr(said.message, "other saved sign-in") != NULL);
       CHECK(!said.ok && state == MURMUR_AUTH_SIGNED_OUT);
       CHECK(murmur_oauth_store_exists() && murmur_session_store_exists());
       CHECK(murmur_oauth_store_clear());

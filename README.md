@@ -162,13 +162,16 @@ files are copied there and the originals removed, not written over.
 
 An OAuth sign-in that cannot be read does not stop a saved app password being
 used: Murmur says so and leaves the files where they are, in case the card reads
-them next time. A new sign-in moves them into a kept folder. If all eight are
-full, an app-password sign-in leaves them where they are and an OAuth sign-in is
-refused. Signing out leaves those
-folders alone and says so while one holds a session. Delete them by hand once you
-no longer need them. If power is lost while files are being moved, a key and its
-session can end up in two different folders, so keep them all. There is room for eight; after that Murmur will not save a
-new sign-in over an unreadable one until you have deleted some.
+them next time. A new sign-in moves them into a kept folder.
+
+Signing out leaves the kept folders alone and says so while one holds a session.
+Delete them by hand once you no longer need them. If power is lost while files
+are being moved, a key and its session can end up in two different folders, so
+keep them all. There is room for eight. When they are full, Murmur will not save
+a new sign-in over an unreadable one, and an OAuth one that cannot be moved makes
+a new sign-in be refused, though a saved app password still works. If sign-in is
+still refused after you have deleted some, turn the console off and delete
+`oauth.dat`, `oauth.tmp` and `oauth.key` from your folder.
 
 To discard it instead, delete `session.dat`, `session.dat.tmp` and `device.key`
 from `sd:/wiiu/apps/murmur/`.
