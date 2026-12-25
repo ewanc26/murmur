@@ -36,7 +36,7 @@ runs=$(gh api "repos/{owner}/{repo}/commits/$sha/check-runs?per_page=100" \
 # from this machine's own store. Before the tag, so a failed fetch stops the
 # release with nothing pushed.
 echo "trust store: fetching for this release"
-MURMUR_CACERT_SOURCE=remote tools/fetch_cacert.sh romfs/cacert.pem
+MURMUR_CACERT_SOURCE=remote MURMUR_CACERT_FULL=0 tools/fetch_cacert.sh romfs/cacert.pem
 
 git tag -a "v$new" -m "Murmur $new"
 git push -q origin "v$new"
