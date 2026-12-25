@@ -762,8 +762,7 @@ murmur_userdata_key_seals_legacy(void)
    char path[MURMUR_PATH_MAX];
    uint32_t claimant = 0;
    if (s_state != MURMUR_USERDATA_READY || done_state() == 1 ||
-       (read_claim(&claimant) == ID_FILE_OK && claimant != s_user) ||
-       !murmur_data_path(path, sizeof(path), KEY_FILE) || !absent(path)) {
+       (read_claim(&claimant) == ID_FILE_OK && claimant != s_user)) {
       return false;
    }
    return (murmur_data_path(path, sizeof(path), SESSION_FILE) && !absent(path)) ||
