@@ -83,8 +83,9 @@ murmur_signin_action murmur_signin_update(murmur_signin *s, const murmur_input *
  * second press of A does not erase. */
 void murmur_signin_ask_discard(murmur_popup *p);
 /* What the form does with the outcome of a confirmed erase. Whatever it was,
- * the next press of Sign in is a plain sign-in again. */
-void murmur_signin_discarded(murmur_signin *s, murmur_oauth_discard done);
+ * the next press of Sign in is a plain sign-in again. True if something may
+ * have been erased, so the old sign-in must be reported as not revoked. */
+bool murmur_signin_discarded(murmur_signin *s, murmur_oauth_discard done);
 
 void murmur_signin_draw(murmur_signin *s, murmur_render *r, murmur_surface_id surface);
 

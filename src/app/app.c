@@ -251,9 +251,10 @@ popup_choose(murmur_app *app, int index)
       murmur_session_begin_logout();
    } else if (kind == MURMUR_POPUP_DISCARD_OAUTH) {
       const murmur_oauth_discard done = murmur_session_discard_oauth();
-      murmur_signin_discarded(&app->signin, done);
-      if (done == MURMUR_OAUTH_DISCARD_ERASED) {
+      if (murmur_signin_discarded(&app->signin, done)) {
          app->erased_sign_in = true;
+      }
+      if (done == MURMUR_OAUTH_DISCARD_ERASED) {
          murmur_app_submit_signin(app);
       }
    }
