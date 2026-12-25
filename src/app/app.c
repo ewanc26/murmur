@@ -250,22 +250,11 @@ popup_choose(murmur_app *app, int index)
       MURMUR_LOGI("app: signing out");
       murmur_session_begin_logout();
    } else if (kind == MURMUR_POPUP_DISCARD_OAUTH) {
-      switch (murmur_session_discard_oauth()) {
-         case MURMUR_OAUTH_DISCARD_ERASED:
-            app->signin.offer_discard = false;
-            app->erased_sign_in = true;
-            murmur_app_submit_signin(app);
-            break;
-         case MURMUR_OAUTH_DISCARD_REFUSED:
-            murmur_signin_set_status(&app->signin,
-                                     "Nothing erased. Restart and retry. If it repeats, delete the "
-                                     "oauth files in users/<n>/: see the README.", true);
-            break;
-         case MURMUR_OAUTH_DISCARD_FAILED:
-            murmur_signin_set_status(&app->signin,
-                                     "Not erased. Turn the console off and delete the oauth "
-                                     "files in users/<n>/: see the README.", true);
-            break;
+      const murmur_oauth_discard done = murmur_session_discard_oauth();
+      murmur_signin_discarded(&app->signin, done);
+      if (done == MURMUR_OAUTH_DISCARD_ERASED) {
+         app->erased_sign_in = true;
+         murmur_app_submit_signin(app);
       }
    }
 }
