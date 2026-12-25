@@ -25,6 +25,7 @@
 
 void murmur_test_set_root(const char *path);
 void murmur_test_set_user(uint32_t user);
+bool murmur_session_resume_oauth(murmur_job_result *r, murmur_auth_state *state);
 int murmur_test_user_reads(void);
 void murmur_session_say_signed_in(murmur_job_result *r, bool saved, bool erased,
                                   bool revoked);
@@ -897,6 +898,35 @@ test_session(const char *root)
    CHECK(murmur_session_begin_resume());
    CHECK(finished(&result) && !result.ok && murmur_oauth_store_exists());
    murmur_oauth_store_clear();
+
+   /* One that cannot be read does not hide a saved app password, and stays. */
+   const char *const broken[] = { "oauth.dat", "oauth.tmp" };
+   for (int i = 0; i < 2; i++) {
+      CHECK(murmur_oauth_store_save(&out));
+      char path[512];
+      CHECK(murmur_user_path(path, sizeof(path), broken[i]));
+      if (i) {
+         CHECK(remove(dat) == 0); /* a first save cut short */
+      }
+      spit(path, (const unsigned char *) "damaged", 7);
+
+      murmur_job_result said;
+      murmur_auth_state state = MURMUR_AUTH_SIGNED_OUT;
+      memset(&said, 0, sizeof(said));
+      murmur_session_store_clear();
+      CHECK(murmur_session_resume_oauth(&said, &state)); /* nothing else to try */
+      CHECK(strstr(said.message, "could not be read") != NULL);
+
+      CHECK(murmur_session_store_save(&legacy));
+      memset(&said, 0, sizeof(said));
+      CHECK(!murmur_session_resume_oauth(&said, &state));
+      CHECK(strstr(said.message, "could not be read") != NULL);
+      CHECK(strstr(said.message, "app password") != NULL);
+      CHECK(!said.ok && state == MURMUR_AUTH_SIGNED_OUT);
+      CHECK(murmur_oauth_store_exists() && murmur_session_store_exists());
+      CHECK(murmur_oauth_store_clear());
+      CHECK(murmur_session_store_clear());
+   }
 
    /* An unknown Wii U user gets no OAuth session. */
    murmur_session_shutdown();

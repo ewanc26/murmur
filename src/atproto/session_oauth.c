@@ -400,7 +400,18 @@ murmur_session_resume_oauth(murmur_job_result *r, murmur_auth_state *state)
    if (!record) {
       murmur_session_set_message(r, "Out of memory.");
    } else if (!murmur_oauth_store_load(record)) {
-      /* It may be one bad read of the card, so keep it. Signing in replaces it. */
+      /* It may be one bad read of the card, so keep it. It must not hide an app
+       * password that can be read: leave that to the password resume. */
+      MURMUR_LOGW("session: the saved OAuth session could not be read, and was kept");
+      murmur_stored_session other;
+      const bool password = murmur_session_store_load(&other);
+      wipe(&other, sizeof(other));
+      if (password) {
+         murmur_session_set_message(r, "Used your app password: another saved sign-in could "
+                                       "not be read, and is still on the card.");
+         free(record);
+         return false;
+      }
       murmur_session_set_message(r, "The saved session could not be read. Restart Murmur, "
                                     "or sign in again.");
    } else {
