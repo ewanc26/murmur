@@ -23,6 +23,9 @@ say_left(murmur_job_result *r, murmur_sign_out_result signed_out)
       case MURMUR_SIGN_OUT_LEGACY_HELD:
          left = "An older sign-in was left on the card, unchecked.";
          break;
+      case MURMUR_SIGN_OUT_KEPT:
+         left = "A sign-in that could not be read is still on the card: see the README.";
+         break;
       case MURMUR_SIGN_OUT_LEGACY_UNSAFE:
          left = "An older sign-in on the card may come back.";
          break;
