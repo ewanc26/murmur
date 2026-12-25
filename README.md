@@ -215,7 +215,9 @@ needs OAuth support in Wolfram and a relay on croft.click. See
 The session is stored encrypted on the SD card, under a key that sits beside
 it. That protects against a stray copy of the session file, not against
 someone holding the whole card. Signing out wipes the session and Murmur's
-Colibri cache.
+Colibri cache. It does so even if the session cannot be read or all eight `kept-`
+folders are full: a sign-out that kept it would not be one. Folders kept earlier
+are left alone.
 
 ### How Murmur talks to Colibri
 
