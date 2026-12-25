@@ -524,6 +524,16 @@ refused(void)
           !absent(path);
 }
 
+/* refused() counts a mark the card will not report on. This does not. */
+static bool
+refused_for_certain(void)
+{
+   char path[MURMUR_PATH_MAX];
+   struct stat st;
+   return profile_path(path, sizeof(path), s_profile, REFUSED_MARK) &&
+          stat(path, &st) == 0;
+}
+
 static bool
 make_mark(const char *path)
 {
@@ -654,7 +664,7 @@ murmur_userdata_refresh_held(void)
 {
    s_held = false;
    /* Marked since, finished, or gone: it can no longer come back. */
-   if (done_state() == 1 || !signin_waiting() || refused()) {
+   if (done_state() == 1 || !signin_waiting() || refused_for_certain()) {
       s_may_return = false;
    }
    if (s_state != MURMUR_USERDATA_READY || done_state() == 1 || !legacy_present()) {
