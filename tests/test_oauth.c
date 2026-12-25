@@ -1119,7 +1119,9 @@ test_session(const char *root)
       snprintf(asked.identifier, sizeof(asked.identifier), "tester.example.com");
       asked.focus = MURMUR_SIGNIN_ROWS - 1;
       asked.offer_discard = true;
-      murmur_signin_discarded(&asked, outcomes[i]);
+      /* A failed erase may have removed the session files before it stopped. */
+      CHECK(murmur_signin_discarded(&asked, outcomes[i]) ==
+            (outcomes[i] != MURMUR_OAUTH_DISCARD_REFUSED));
       CHECK(murmur_signin_update(&asked, &go) == MURMUR_SIGNIN_SUBMIT);
       CHECK((asked.status[0] == '\0') == (outcomes[i] == MURMUR_OAUTH_DISCARD_ERASED));
       CHECK((strstr(asked.status, "users/<n>/") != NULL) ==

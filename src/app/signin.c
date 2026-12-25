@@ -647,7 +647,7 @@ murmur_signin_ask_discard(murmur_popup *p)
                     "Erase oauth.dat, oauth.tmp and oauth.key, then sign in", "");
 }
 
-void
+bool
 murmur_signin_discarded(murmur_signin *s, murmur_oauth_discard done)
 {
    s->offer_discard = false;
@@ -662,4 +662,5 @@ murmur_signin_discarded(murmur_signin *s, murmur_oauth_discard done)
    } else {
       murmur_signin_set_status(s, "", false);
    }
+   return done != MURMUR_OAUTH_DISCARD_REFUSED;
 }
