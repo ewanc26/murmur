@@ -170,9 +170,15 @@ Delete them by hand once you no longer need them. If power is lost while files
 are being moved, a key and its session can end up in two different folders, so
 keep them all. There is room for eight. When they are full, Murmur will not save
 a new sign-in over an unreadable one, and a QR-code one that cannot be moved makes
-a new sign-in be refused, though a saved app password still works. If sign-in is
-still refused after you have deleted some, turn the console off and delete
-`oauth.dat`, `oauth.tmp` and `oauth.key` from your folder.
+a new sign-in be refused, though a saved app password still works.
+
+When that happens, Murmur asks whether to erase your unreadable QR-code sign-in.
+Cancel is chosen to begin with. If you agree, it erases only `oauth.dat`,
+`oauth.tmp` and `oauth.key` from your own folder, leaves saved app passwords,
+kept folders and other users' files alone, and then tries the sign-in again,
+which may mean approving it on your phone a second time. The erased sign-in is
+not revoked, so check your account settings. If it cannot be erased, you are not
+signed in: turn the console off and delete those three files by hand.
 
 To discard the older sign-in instead of recovering it, delete `session.dat`, `session.dat.tmp` and `device.key`
 from `sd:/wiiu/apps/murmur/`.

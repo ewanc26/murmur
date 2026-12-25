@@ -968,6 +968,45 @@ test_session(const char *root)
       CHECK(result.ok == !full);
       CHECK(strlen(result.message) < sizeof(result.message) - 1);
       CHECK(murmur_userdata_has_kept() == !full);
+      CHECK(result.can_discard == (full != 0));
+      if (full) {
+         char password[512], device[512], earlier[512];
+         CHECK(murmur_user_path(password, sizeof(password), "session.dat"));
+         CHECK(murmur_user_path(device, sizeof(device), "device.key"));
+         CHECK(murmur_user_path(earlier, sizeof(earlier), "kept-3/oauth.dat"));
+         CHECK(murmur_session_store_save(&legacy));
+         spit(earlier, (const unsigned char *) "earlier", 7);
+         CHECK(murmur_userdata_init(2) == MURMUR_USERDATA_READY);
+         CHECK(murmur_oauth_store_save(&out));
+         CHECK(murmur_userdata_init(1) == MURMUR_USERDATA_READY);
+
+         /* One that cannot be erased keeps its key, and nothing proceeds. */
+         CHECK(chmod(dat, 0400) == 0);
+         CHECK(!murmur_session_discard_oauth());
+         CHECK(access(dat, F_OK) == 0 && access(live_key, F_OK) == 0);
+         CHECK(chmod(dat, 0600) == 0);
+         spit(dat, (const unsigned char *) "damaged", 7);
+
+         CHECK(murmur_session_discard_oauth());
+         CHECK(!murmur_oauth_store_present() && access(live_key, F_OK) != 0);
+         CHECK(access(password, F_OK) == 0 && access(device, F_OK) == 0);
+         CHECK(access(earlier, F_OK) == 0);
+         CHECK(murmur_userdata_init(2) == MURMUR_USERDATA_READY);
+         CHECK(murmur_oauth_store_load(&out));
+         CHECK(murmur_oauth_store_clear());
+         CHECK(murmur_userdata_init(1) == MURMUR_USERDATA_READY);
+
+         fake_reset();
+         CHECK(murmur_session_begin_console_oauth("tester.example.com"));
+         CHECK(waiting());
+         murmur_session_oauth_submit_code(MANUAL);
+         CHECK(finished(&result) && result.ok && !result.can_discard);
+         /* One that can be read is never discarded. */
+         CHECK(!murmur_session_discard_oauth());
+         CHECK(murmur_oauth_store_present());
+         CHECK(remove(earlier) == 0);
+         murmur_session_store_clear();
+      }
 
       /* Signing out erases what is live, and says what is still kept. */
       CHECK(murmur_session_begin_logout());
@@ -985,6 +1024,18 @@ test_session(const char *root)
          (void) rmdir(kept_dir);
       }
    }
+
+   /* Cancel is first, so a second press of A does not erase. */
+   static murmur_popup popup;
+   murmur_signin_ask_discard(&popup);
+   CHECK(popup.open && popup.count == 2 && popup.selected == 0);
+   CHECK(popup.items[0].kind == MURMUR_POPUP_CANCEL);
+   CHECK(popup.items[1].kind == MURMUR_POPUP_DISCARD_OAUTH);
+   CHECK(strstr(popup.items[1].label, "oauth.dat, oauth.tmp and oauth.key") != NULL);
+   CHECK(strstr(popup.title, "QR-code sign-in") != NULL);
+   const murmur_input again = press(MURMUR_BTN_CONFIRM);
+   const int chosen = murmur_popup_update(&popup, &again);
+   CHECK(chosen == 0 && popup.items[chosen].kind == MURMUR_POPUP_CANCEL);
 
    /* An unknown Wii U user gets no OAuth session. */
    murmur_session_shutdown();

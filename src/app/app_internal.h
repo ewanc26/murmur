@@ -84,6 +84,8 @@ void murmur_app_open_spaces(murmur_app *app);
 /* app_home.c */
 void murmur_app_update_home(murmur_app *app, const murmur_input *in);
 void murmur_app_update_signin(murmur_app *app, const murmur_input *in);
+/* Start the sign-in the form holds. */
+void murmur_app_submit_signin(murmur_app *app);
 void murmur_app_draw_home_tv(murmur_app *app, murmur_render *r);
 void murmur_app_draw_home_drc(murmur_app *app, murmur_render *r);
 void murmur_app_draw_tv_idle(murmur_render *r);

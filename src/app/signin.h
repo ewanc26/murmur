@@ -22,6 +22,7 @@
 #include "atproto/session.h"
 #include "input/input.h"
 #include "ui/keyboard.h"
+#include "ui/popup.h"
 #include "ui/render.h"
 
 #include <stdbool.h>
@@ -72,6 +73,10 @@ void murmur_signin_clear_password(murmur_signin *s);
 void murmur_signin_set_status(murmur_signin *s, const char *message, bool is_error);
 
 murmur_signin_action murmur_signin_update(murmur_signin *s, const murmur_input *in);
+
+/* Ask before erasing an unreadable QR-code sign-in. Cancel comes first, so a
+ * second press of A does not erase. */
+void murmur_signin_ask_discard(murmur_popup *p);
 
 void murmur_signin_draw(murmur_signin *s, murmur_render *r, murmur_surface_id surface);
 

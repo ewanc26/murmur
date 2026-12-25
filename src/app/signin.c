@@ -632,3 +632,12 @@ murmur_signin_draw(murmur_signin *s, murmur_render *r, murmur_surface_id surface
       draw_fields(s, r, surface);
    }
 }
+
+void
+murmur_signin_ask_discard(murmur_popup *p)
+{
+   murmur_popup_open(p, "Erase your unreadable QR-code sign-in?");
+   murmur_popup_add(p, MURMUR_POPUP_CANCEL, "Cancel, and do not sign in", "");
+   murmur_popup_add(p, MURMUR_POPUP_DISCARD_OAUTH,
+                    "Erase oauth.dat, oauth.tmp and oauth.key, then sign in", "");
+}

@@ -22,6 +22,7 @@ typedef enum {
    MURMUR_POPUP_SIGN_OUT,
    MURMUR_POPUP_REFRESH,
    MURMUR_POPUP_CANCEL,
+   MURMUR_POPUP_DISCARD_OAUTH,
 } murmur_popup_kind;
 
 typedef struct {

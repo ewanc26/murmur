@@ -37,6 +37,9 @@ typedef enum {
    MURMUR_OAUTH_KEEP_STUCK,
 } murmur_oauth_kept;
 murmur_oauth_kept murmur_oauth_store_keep_unreadable(void);
+/* Erase one that cannot be read. False, with the key left, if a session file
+ * could not be erased, and false with nothing touched if it can be read. */
+bool murmur_oauth_store_discard_unreadable(void);
 
 #ifdef __cplusplus
 }

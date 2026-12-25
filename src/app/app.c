@@ -174,6 +174,9 @@ handle_job_result(murmur_app *app, const murmur_job_result *result)
             murmur_app_open_spaces(app);
          } else {
             murmur_signin_set_status(&app->signin, result->message, true);
+            if (result->can_discard && app->screen == MURMUR_SCREEN_SIGN_IN) {
+               murmur_signin_ask_discard(&app->popup);
+            }
          }
          break;
 
@@ -240,6 +243,15 @@ popup_choose(murmur_app *app, int index)
    if (kind == MURMUR_POPUP_SIGN_OUT) {
       MURMUR_LOGI("app: signing out");
       murmur_session_begin_logout();
+   } else if (kind == MURMUR_POPUP_DISCARD_OAUTH) {
+      if (murmur_session_discard_oauth()) {
+         murmur_app_submit_signin(app);
+      } else {
+         murmur_signin_set_status(&app->signin,
+                                  "Not erased, so not signed in. Turn the console off and "
+                                  "delete oauth.dat, oauth.tmp and oauth.key from your folder.",
+                                  true);
+      }
    }
 }
 
