@@ -23,9 +23,9 @@ the GitHub release notes, so keep the `## [x.y.z] - date` headings exact.
 
 ### Fixed
 
-- `make cacert` no longer deletes the certificate bundle before fetching a new one. A failed or refused fetch now stops with an error and keeps the old bundle. (PRLINK)
+- `make cacert` no longer deletes the certificate bundle before fetching a new one. A failed or refused fetch now stops with an error and keeps the old bundle. ([#67](https://github.com/ewanc26/murmur/pull/67))
 
-- Building from this machine's own certificate store (`MURMUR_CACERT_SOURCE=system`) works again: the store is kept whole instead of being trimmed to nothing. (PRLINK)
+- Building from this machine's own certificate store (`MURMUR_CACERT_SOURCE=system`) works again: the store is kept whole instead of being trimmed to nothing. ([#67](https://github.com/ewanc26/murmur/pull/67))
 
 - A half-erased earlier sign-in is no longer moved into your folder or reported as held. ([#60](https://github.com/ewanc26/murmur/pull/60))
 
