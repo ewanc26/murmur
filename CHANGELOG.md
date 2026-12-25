@@ -20,6 +20,8 @@ the GitHub release notes, so keep the `## [x.y.z] - date` headings exact.
 
 ### Fixed
 
+- The warning that an older sign-in may come back stays until Murmur can confirm that it will not, even if the SD card cannot be read for a moment. ([#56](https://github.com/ewanc26/murmur/pull/56))
+
 - A send to a PDS that does not serve Spaces writes now retries on the AppView, as Colibri's own client does, instead of failing with "No service configured for com.atproto.space.". ([#36](https://github.com/ewanc26/murmur/issues/36))
 
 ## [0.2.1] - 2026-12-04
