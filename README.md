@@ -121,7 +121,9 @@ Murmur records on the SD card which Wii U user takes over the older files. If it
 cannot read or write that record, it does not guess: the older sign-in stays
 where it is, nobody is signed in with it, and signing out leaves it alone. The
 user who ran into this has to sign in again. Diagnostics shows
-`older sign-in held` on the Profile row.
+`older sign-in held` on the Profile row. The same applies if the
+card cannot be read while the older files are first being taken over, and a later
+start does not try again by itself.
 
 #### Getting a held sign-in back
 
@@ -154,7 +156,15 @@ then start Murmur again. If it still cannot be read, do the same with the
 
 Murmur does not erase a saved session it cannot read, and does not write over
 one. It moves it, with its key, into a `kept-<number>` folder inside
-`users/<n>/`; a key it has to set aside goes there too. Signing out leaves those
+`users/<n>/`; a key it has to set aside goes there too. That includes an
+unfinished save (`session.dat.tmp`), and on a card that will not rename, the
+files are copied there and the originals removed, not written over.
+
+An OAuth sign-in that cannot be read does not stop a saved app password being
+used: Murmur says so and leaves the files where they are, in case the card reads
+them next time. A new sign-in moves them into a kept folder. If all eight are
+full, an app-password sign-in leaves them where they are and an OAuth sign-in is
+refused. Signing out leaves those
 folders alone and says so while one holds a session. Delete them by hand once you
 no longer need them. If power is lost while files are being moved, a key and its
 session can end up in two different folders, so keep them all. There is room for eight; after that Murmur will not save a
