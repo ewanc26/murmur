@@ -164,9 +164,12 @@ handle_job_result(murmur_app *app, const murmur_job_result *result)
             char message[MURMUR_MESSAGE_MAX];
             const bool erased_one = app->erased_sign_in;
             app->erased_sign_in = false;
-            if (!result->message[0] && erased_one) {
-               murmur_app_set_notice(app, "Signed in. The erased sign-in was not revoked: "
-                                          "check account settings.", true);
+            if (erased_one) {
+               /* The revocation warning first; any other caveat after it. */
+               snprintf(message, sizeof(message),
+                        "Signed in. The erased sign-in was not revoked: check account "
+                        "settings. %s", result->message);
+               murmur_app_set_notice(app, message, true);
             } else if (result->message[0]) {
                /* Signed in, but with a caveat worth repeating verbatim. */
                snprintf(message, sizeof(message), "%s", result->message);
@@ -249,6 +252,7 @@ popup_choose(murmur_app *app, int index)
    } else if (kind == MURMUR_POPUP_DISCARD_OAUTH) {
       switch (murmur_session_discard_oauth()) {
          case MURMUR_OAUTH_DISCARD_ERASED:
+            app->signin.offer_discard = false;
             app->erased_sign_in = true;
             murmur_app_submit_signin(app);
             break;

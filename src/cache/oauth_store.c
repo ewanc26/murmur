@@ -327,12 +327,54 @@ murmur_oauth_store_keep_unreadable(void)
                                                      : MURMUR_OAUTH_KEEP_STUCK;
 }
 
+/* Every file that is there can be read to its end. */
+static bool
+all_readable(void)
+{
+   for (file_kind kind = FILE_STATE; kind <= FILE_KEY; kind++) {
+      char path[MURMUR_PATH_MAX];
+      struct stat st;
+      if (!path_for(path, sizeof(path), kind)) {
+         return false;
+      }
+      errno = 0;
+      if (stat(path, &st) != 0) {
+         if (errno == ENOENT) {
+            continue;
+         }
+         return false;
+      }
+      FILE *f = fopen(path, "rb");
+      if (!f) {
+         return false;
+      }
+      unsigned char buf[256];
+      while (fread(buf, 1, sizeof(buf), f) == sizeof(buf)) {
+      }
+      const bool ok = !ferror(f);
+      murmur_store_wipe(buf, sizeof(buf));
+      fclose(f);
+      if (!ok) {
+         return false;
+      }
+   }
+   return true;
+}
+
 murmur_oauth_discard
 murmur_oauth_store_discard_unreadable(void)
 {
    if (murmur_userdata_status() != MURMUR_USERDATA_READY) {
       return MURMUR_OAUTH_DISCARD_REFUSED;
    }
+   /* A failed load is only proof of a bad file if every file could be read and
+    * there was memory to read it into. */
+   void *room = malloc(PAYLOAD_MAX);
+   if (!room || !all_readable()) {
+      free(room);
+      return MURMUR_OAUTH_DISCARD_REFUSED;
+   }
+   free(room);
    murmur_oauth_record *probe = malloc(sizeof(*probe));
    if (!probe) {
       return MURMUR_OAUTH_DISCARD_REFUSED;

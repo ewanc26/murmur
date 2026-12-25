@@ -133,6 +133,7 @@ begin_edit(murmur_signin *s, int field)
    }
 
    s->editing = field;
+   s->offer_discard = false; /* a different sign-in: try it plainly */
    /* The editor masks the app password unless the user has asked to see it. */
    const bool masked = FIELDS[field].masked && !s->show_password;
    murmur_keyboard_open(&s->kb, buffer, capacity, masked, false);
@@ -189,6 +190,7 @@ murmur_signin_update(murmur_signin *s, const murmur_input *in)
    }
 
    if (murmur_input_pressed(in, MURMUR_BTN_BACK)) {
+      s->offer_discard = false;
       return MURMUR_SIGNIN_BACK;
    }
 
@@ -231,7 +233,6 @@ murmur_signin_update(murmur_signin *s, const murmur_input *in)
     * to work without a second screen.
     */
    if (s->offer_discard) {
-      s->offer_discard = false; /* cancelling means a plain try next time */
       return MURMUR_SIGNIN_ASK_DISCARD;
    }
    return MURMUR_SIGNIN_SUBMIT;

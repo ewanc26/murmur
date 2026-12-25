@@ -85,7 +85,8 @@ refused(murmur_job_result *r, murmur_auth_state *state, murmur_oauth_kept kept)
    if (!revoked) {
       MURMUR_LOGW("session: could not revoke the refused sign-in");
       murmur_session_set_message(r, "Not signed in: an unreadable QR-code sign-in is in "
-                                    "the way. Check account settings too.");
+                                    "the way. Press Sign in again to erase it. Check account "
+                                    "settings too.");
    }
    return true;
 }
