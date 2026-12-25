@@ -3101,6 +3101,23 @@ test_userdata_leaves_wiped(const char *root)
    /* Signing out finishes the wipe. */
    CHECK(murmur_session_store_sign_out() == MURMUR_SIGN_OUT_DONE);
    CHECK(!have_file(dir, "session.dat"));
+
+   /* Nor is it an older sign-in that a newer one replaces, or one held. */
+   fresh_userdata_root(root, "wiped-own", dir, sizeof(dir));
+   make_older_signin(dir, "older.test");
+   spill(dir, "session.dat", zeros, sizeof(zeros));
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   sign_in("fresh.test");
+   murmur_userdata_supersede_legacy();
+   CHECK(!murmur_userdata_legacy_held());
+   CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
+   CHECK(!murmur_userdata_legacy_held());
+   char mark[1024];
+   struct stat st;
+   snprintf(mark, sizeof(mark), "%s/users/0/legacy-refused", dir);
+   CHECK(stat(mark, &st) != 0);
+   CHECK(murmur_session_store_sign_out() == MURMUR_SIGN_OUT_DONE);
+   CHECK(!have_file(dir, "session.dat"));
 }
 
 static void
