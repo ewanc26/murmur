@@ -288,7 +288,7 @@ Wolfram boots but cannot sign in, and `make bundle` refuses to make one.
 | Command | Purpose |
 |---|---|
 | `make` | Build the Wii U application |
-| `make bundle` | Build the application and create a per-installation entropy seed |
+| `make bundle` | Build the application and create a per-installation entropy seed; refuses without a usable trust store |
 | `make test` | Run the host-side test suite |
 | `make cacert` | Refresh the bundled TLS trust store |
 | `make clean` | Remove generated build and test output |
