@@ -69,7 +69,7 @@ KEY=/Volumes/<encrypted-drive>/murmur-release-key.pem
 `tools/publish.sh` tags, builds and publishes in one step, so the signature is added straight afterwards. Until it is, the release is unsigned.
 
 1. From a clean, up-to-date `main`, run `tools/release.sh <major|minor|patch>`. It runs the tests and opens the release PR.
-2. When its checks are green, rebase-merge it. Wait for CI on the merged commit on `main` to pass too, then on `main` run `tools/publish.sh <x.y.z>`. It fetches the trust store before tagging; if that fails, nothing has been pushed and you can run it again.
+2. When its checks are green, rebase-merge it. Wait for CI on the merged commit on `main` to pass too, then on `main` run `tools/publish.sh <x.y.z>`. It fetches the trust store before tagging; if that fails, no tag has been pushed and you can run it again.
 3. Check that what was uploaded is what was built, then sign it. The `&&` stops at the first failure, before anything is uploaded.
 
 ```sh
