@@ -17,6 +17,7 @@
 #include "atproto/colibri.h"
 #include "atproto/readqueue.h"
 #include "atproto/session.h"
+#include "atproto/atproto.h"
 #include "cache/colibri_cache.h"
 #include "cache/session_store.h"
 #include "cache/session_store_internal.h"
@@ -752,7 +753,7 @@ test_entropy_boot_seed(const char *root)
    CHECK(murmur_rng_init(two, sizeof(two)));
    CHECK(murmur_rng_bytes(other, sizeof(other)));
    CHECK(memcmp(drawn, other, sizeof(drawn)) != 0);
-   /* Later tests find the generator as this one did. */
+   /* Leave the generator ready or not, as it was found. */
    if (!was_ready) {
       murmur_rng_shutdown();
    }
@@ -777,6 +778,92 @@ test_entropy_boot_seed(const char *root)
    memset(two, 0xa5, sizeof(two));
    CHECK(!murmur_entropy_seed_begin("/nonexistent-dir/x/entropy.bin", 1000u, 7u, two));
    CHECK(memcmp(two, zero, sizeof(two)) == 0);
+}
+
+static size_t
+slurp_bytes(const char *path, unsigned char *out, size_t size)
+{
+   FILE *f = fopen(path, "rb");
+   if (!f) {
+      return 0;
+   }
+   const size_t n = fread(out, 1, size, f);
+   fclose(f);
+   return n;
+}
+
+static void
+test_entropy_provisioning(const char *root)
+{
+   begin("generators are enabled only when provisioning completes");
+
+   char dir[512], seed_path[600], block[600], session[600], key[600];
+   snprintf(dir, sizeof(dir), "%s/provision", root);
+   snprintf(seed_path, sizeof(seed_path), "%s/entropy.bin", dir);
+   snprintf(block, sizeof(block), "%s/entropy.bin.tmp", dir);
+   CHECK(mkdir(dir, 0700) == 0);
+   murmur_test_set_root(dir);
+   CHECK(murmur_userdata_init(0x80000001u) == MURMUR_USERDATA_READY);
+   CHECK(murmur_user_path(session, sizeof(session), "session.dat"));
+   CHECK(murmur_user_path(key, sizeof(key), "device.key"));
+   const bool was_ready = murmur_rng_ready();
+
+   unsigned char seed[MURMUR_ENTROPY_SEED_SIZE];
+   unsigned char now[MURMUR_ENTROPY_SEED_SIZE + 1];
+   for (int i = 0; i < MURMUR_ENTROPY_SEED_SIZE; i++) {
+      seed[i] = (unsigned char) (200 - i);
+   }
+   CHECK(murmur_entropy_seed_save(seed_path, seed));
+
+   /* A saved sign-in, which must come through untouched. */
+   CHECK(murmur_rng_init(seed, sizeof(seed)));
+   static murmur_stored_session stored;
+   memset(&stored, 0, sizeof(stored));
+   snprintf(stored.service, sizeof(stored.service), "https://pds.example");
+   snprintf(stored.handle, sizeof(stored.handle), "a.example");
+   snprintf(stored.did, sizeof(stored.did), "did:plc:provision");
+   snprintf(stored.access_jwt, sizeof(stored.access_jwt), "access");
+   snprintf(stored.refresh_jwt, sizeof(stored.refresh_jwt), "refresh");
+   CHECK(murmur_session_store_save(&stored));
+   static unsigned char session_before[65536], session_after[65536];
+   unsigned char key_before[64], key_after[64];
+   const size_t session_len = slurp_bytes(session, session_before, sizeof(session_before));
+   const size_t key_len = slurp_bytes(key, key_before, sizeof(key_before));
+   CHECK(session_len > 0 && key_len > 0);
+   murmur_rng_shutdown();
+
+   /* A directory where the next seed is written makes the save fail. */
+   CHECK(mkdir(block, 0700) == 0);
+   murmur_atproto_init();
+   CHECK(!murmur_rng_ready());
+   CHECK(murmur_atproto_seed_failed());
+   CHECK(!murmur_atproto_needs_seed());
+   CHECK(slurp_bytes(seed_path, now, sizeof(now)) == sizeof(seed));
+   CHECK(memcmp(now, seed, sizeof(seed)) == 0);
+   CHECK(!murmur_session_store_save(&stored));
+   CHECK(murmur_session_store_load(&stored));
+   CHECK(strcmp(stored.did, "did:plc:provision") == 0);
+   CHECK(slurp_bytes(session, session_after, sizeof(session_after)) == session_len);
+   CHECK(memcmp(session_before, session_after, session_len) == 0);
+   CHECK(slurp_bytes(key, key_after, sizeof(key_after)) == key_len);
+   CHECK(memcmp(key_before, key_after, key_len) == 0);
+   murmur_atproto_shutdown();
+
+   /* With the card writable again the same seed is used and replaced. */
+   CHECK(rmdir(block) == 0);
+   murmur_atproto_init();
+   CHECK(murmur_rng_ready());
+   CHECK(!murmur_atproto_seed_failed());
+   CHECK(slurp_bytes(seed_path, now, sizeof(now)) == sizeof(seed));
+   CHECK(memcmp(now, seed, sizeof(seed)) != 0);
+   murmur_atproto_shutdown();
+
+   /* Later tests get the same data root and readiness as before. */
+   murmur_test_set_root(root);
+   CHECK(murmur_userdata_init(0x80000001u) == MURMUR_USERDATA_READY);
+   if (was_ready) {
+      CHECK(murmur_rng_init(seed, sizeof(seed)));
+   }
 }
 
 static void
@@ -3349,6 +3436,7 @@ main(int argc, char **argv)
    test_keyboard_display();
    test_entropy_gather(root);
    test_entropy_boot_seed(root);
+   test_entropy_provisioning(root);
    test_listnav();
    test_selection_survives_a_shrinking_list();
    test_session_request_handshake();

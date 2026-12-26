@@ -110,6 +110,7 @@ UNIT_SOURCES := \
 	$(SRC)/atproto/session_oauth.c \
 	$(SRC)/atproto/colibri.c \
 	$(SRC)/atproto/readqueue.c \
+	$(SRC)/atproto/atproto.c \
 	$(SRC)/atproto/session.c \
 	$(SRC)/atproto/session_auth.c \
 	$(SRC)/atproto/session_colibri.c \
