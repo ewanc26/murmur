@@ -17,7 +17,7 @@ the GitHub release notes, so keep the `## [x.y.z] - date` headings exact.
 
 ### Changed
 
-- The entropy seed on the SD card is now combined with the console's clock before it is used, and `make bundle` writes a new seed each time it runs.
+- The entropy seed on the SD card is now combined with the console's clock before it is used, and `make bundle` writes a new seed each time it runs. ([#73](https://github.com/ewanc26/murmur/pull/73))
 
 - Fetching the certificate bundle now names any wanted root that is no longer in Mozilla's set, instead of leaving it out silently, and refuses a source holding fewer than 50 certificates. The README says what TLS Murmur uses, and that it has no post-quantum key exchange. ([#66](https://github.com/ewanc26/murmur/pull/66))
 
