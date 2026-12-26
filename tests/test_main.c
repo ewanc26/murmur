@@ -801,6 +801,9 @@ test_entropy_provisioning(const char *root)
    snprintf(dir, sizeof(dir), "%s/provision", root);
    snprintf(seed_path, sizeof(seed_path), "%s/entropy.bin", dir);
    snprintf(block, sizeof(block), "%s/entropy.bin.tmp", dir);
+   char cmd[600];
+   snprintf(cmd, sizeof(cmd), "rm -rf '%s'", dir);
+   CHECK(system(cmd) == 0);
    CHECK(mkdir(dir, 0700) == 0);
    murmur_test_set_root(dir);
    CHECK(murmur_userdata_init(0x80000001u) == MURMUR_USERDATA_READY);
@@ -856,6 +859,14 @@ test_entropy_provisioning(const char *root)
    CHECK(!murmur_atproto_seed_failed());
    CHECK(slurp_bytes(seed_path, now, sizeof(now)) == sizeof(seed));
    CHECK(memcmp(now, seed, sizeof(seed)) != 0);
+   murmur_atproto_shutdown();
+
+   /* A damaged seed is not reported as a setup that failed part way. */
+   put_bytes_short(seed_path);
+   murmur_atproto_init();
+   CHECK(!murmur_rng_ready());
+   CHECK(!murmur_atproto_seed_failed());
+   CHECK(!murmur_atproto_needs_seed());
    murmur_atproto_shutdown();
 
    /* Later tests get the same data root and readiness as before. */
