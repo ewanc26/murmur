@@ -10,8 +10,14 @@
 #include <wolfram/wiiu.h>
 #endif
 
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
+
+#ifdef __WIIU__
+#include <coreinit/time.h>
+#endif
 
 /* Not distributable — one per installation. See util/entropy.h. */
 #define ENTROPY_SEED_FILE "entropy.bin"
@@ -44,7 +50,8 @@ murmur_atproto_seed_path(char *out, size_t out_size)
  *     its own rotate/commit protocol.
  *
  * The ordering is load -> seed both -> rotate -> save -> commit, and it
- * matters. Both DRBGs are deterministic, so booting twice on the same seed
+ * matters. The load mixes the console's clock into what the card holds,
+ * which adds no entropy and does not replace the rotation. Both DRBGs are deterministic, so booting twice on the same seed
  * would regenerate identical key material and, worse, identical TLS client
  * randoms. Wolfram therefore hands back a replacement seed and refuses to sign
  * until commit confirms it reached storage — if the console loses power
@@ -57,6 +64,14 @@ murmur_atproto_seed_path(char *out, size_t out_size)
 static bool
 provision_entropy(void)
 {
+#ifdef __WIIU__
+   const uint64_t time_now = (uint64_t) OSGetTime();
+   const uint64_t tick_now = (uint64_t) OSGetSystemTick();
+#else
+   const uint64_t time_now = (uint64_t) time(NULL);
+   const uint64_t tick_now = (uint64_t) clock();
+#endif
+
    char path[MURMUR_PATH_MAX];
    if (!murmur_data_path(path, sizeof(path), ENTROPY_SEED_FILE)) {
       MURMUR_LOGW("entropy: no writable data root — cannot provision a seed");
@@ -64,7 +79,7 @@ provision_entropy(void)
    }
 
    unsigned char seed[MURMUR_ENTROPY_SEED_SIZE];
-   if (!murmur_entropy_seed_load(path, seed)) {
+   if (!murmur_entropy_seed_begin(path, time_now, tick_now, seed)) {
       /* Absent is the normal state of an install made without `make bundle`;
        * a file that exists but is the wrong size is damage, and is not
        * silently replaced. */

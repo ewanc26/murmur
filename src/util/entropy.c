@@ -1,10 +1,22 @@
 #include "util/entropy.h"
 #include "util/log.h"
 
+#include <wolfram/sha384.h>
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+/* A memset just before returning may be dropped by the compiler. */
+static void
+wipe(void *p, size_t n)
+{
+   volatile unsigned char *q = (volatile unsigned char *) p;
+   while (n--) {
+      *q++ = 0;
+   }
+}
 
 bool
 murmur_entropy_seed_load(const char *path, unsigned char seed[MURMUR_ENTROPY_SEED_SIZE])
@@ -39,6 +51,48 @@ murmur_entropy_seed_load(const char *path, unsigned char seed[MURMUR_ENTROPY_SEE
       return false;
    }
 
+   return true;
+}
+
+bool
+murmur_entropy_seed_begin(const char *path, uint64_t time, uint64_t tick,
+                         unsigned char seed[MURMUR_ENTROPY_SEED_SIZE])
+{
+   static const char label[] = "murmur.boot-seed.v1";
+   unsigned char input[sizeof(label) + 1 + MURMUR_ENTROPY_SEED_SIZE + 16];
+   unsigned char mixed[2 * WF_SHA384_DIGEST_LEN];
+   unsigned char *const half = input + sizeof(label);
+   unsigned char *const stored = half + 1;
+   unsigned char *const clock = stored + MURMUR_ENTROPY_SEED_SIZE;
+
+   if (!seed) {
+      return false;
+   }
+   if (!murmur_entropy_seed_load(path, stored)) {
+      memset(seed, 0, MURMUR_ENTROPY_SEED_SIZE);
+      wipe(input, sizeof(input));
+      return false;
+   }
+
+   memcpy(input, label, sizeof(label));
+   for (int i = 0; i < 8; i++) {
+      clock[i] = (unsigned char) (time >> (56 - 8 * i));
+      clock[8 + i] = (unsigned char) (tick >> (56 - 8 * i));
+   }
+
+   /* 48 bytes from one SHA-384 digest and 16 from a second, as the gather does
+    * (AGENTS.md section 13, issue #22). */
+   for (int i = 0; i < 2; i++) {
+      wf_sha384 sha;
+      *half = (unsigned char) i;
+      wf_sha384_init(&sha);
+      wf_sha384_update(&sha, input, sizeof(input));
+      wf_sha384_final(&sha, mixed + WF_SHA384_DIGEST_LEN * i);
+      wipe(&sha, sizeof(sha));
+   }
+   memcpy(seed, mixed, MURMUR_ENTROPY_SEED_SIZE);
+   wipe(input, sizeof(input));
+   wipe(mixed, sizeof(mixed));
    return true;
 }
 
