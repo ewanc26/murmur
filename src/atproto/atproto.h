@@ -41,6 +41,12 @@ const char *murmur_atproto_status_string(void);
  */
 bool murmur_atproto_needs_seed(void);
 
+/*
+ * True when there is a seed but provisioning from it did not finish, so no
+ * generator was enabled. Only valid after init.
+ */
+bool murmur_atproto_seed_failed(void);
+
 /* Where the seed file lives. False if there is no writable data root. */
 bool murmur_atproto_seed_path(char *out, size_t out_size);
 
