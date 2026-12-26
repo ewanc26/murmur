@@ -327,6 +327,7 @@ the bottom instead.
 - Inspect the README, manifests, CI workflows, and nearby code before editing.
 - Preserve existing architecture, naming, formatting, and error-handling conventions.
 - Use project scripts for validation; never claim checks you did not run.
+- Build incrementally: keep build directories and caches and rebuild only what changed. When a step fails, fix that step and resume; never restart the whole build for one failure. The `make clean` the README asks for before sharing a build still applies.
 - Keep changes scoped and update tests or documentation when behavior changes.
 - Treat generated files, credentials, deployment configuration, and release metadata as sensitive.
 - **The release signing key is Ewan's alone** (#23). Never generate, store, read, request or use it, or any test key standing in for it, and never put it in CI or a repository secret. Ewan signs and releases himself, following `docs/releasing.md`. Change that page when `tools/release.sh` or `tools/publish.sh` changes.
