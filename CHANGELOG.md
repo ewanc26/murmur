@@ -23,9 +23,9 @@ the GitHub release notes, so keep the `## [x.y.z] - date` headings exact.
 
 ### Fixed
 
-- `make bundle` now refuses to package without a usable certificate bundle, instead of producing an app that cannot connect. A plain `make` still builds offline, with a warning. (PRLINK)
+- `make bundle` now refuses to package without a usable certificate bundle, instead of producing an app that cannot connect. A plain `make` still builds offline, with a warning. ([#68](https://github.com/ewanc26/murmur/pull/68))
 
-- A refreshed certificate bundle is now repacked into the `.wuhb`, and temporary files left by a killed fetch are removed before packaging. (PRLINK)
+- A refreshed certificate bundle is now repacked into the `.wuhb`, and temporary files left by a killed fetch are removed before packaging. ([#68](https://github.com/ewanc26/murmur/pull/68))
 
 - `make cacert` no longer deletes the certificate bundle before fetching a new one. A failed or refused fetch now stops with an error and keeps the old bundle. ([#67](https://github.com/ewanc26/murmur/pull/67))
 
