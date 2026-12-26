@@ -705,6 +705,81 @@ test_keyboard_display(void)
 
 
 static void
+put_bytes_short(const char *path)
+{
+   FILE *f = fopen(path, "wb");
+   CHECK(f != NULL);
+   if (f) {
+      fputs("short", f);
+      fclose(f);
+   }
+}
+
+static void
+test_entropy_boot_seed(const char *root)
+{
+   begin("the working seed differs from one start to the next");
+
+   char path[512];
+   snprintf(path, sizeof(path), "%s/boot-seed.bin", root);
+   unsigned char file[MURMUR_ENTROPY_SEED_SIZE], after[MURMUR_ENTROPY_SEED_SIZE];
+   unsigned char one[MURMUR_ENTROPY_SEED_SIZE], two[MURMUR_ENTROPY_SEED_SIZE];
+   for (int i = 0; i < MURMUR_ENTROPY_SEED_SIZE; i++) {
+      file[i] = (unsigned char) i;
+   }
+   CHECK(murmur_entropy_seed_save(path, file));
+
+   CHECK(murmur_entropy_seed_begin(path, 1000u, 7u, one));
+   CHECK(murmur_entropy_seed_begin(path, 1000u, 7u, two));
+   CHECK(memcmp(one, two, sizeof(one)) == 0);
+   CHECK(memcmp(one, file, 32) != 0);
+   CHECK(memcmp(one + 32, file + 32, 32) != 0);
+
+   /* The same file at a later time, and at the same time on another tick. */
+   CHECK(murmur_entropy_seed_begin(path, 2000u, 7u, two));
+   CHECK(memcmp(one, two, 32) != 0);
+   CHECK(memcmp(one + 32, two + 32, 32) != 0);
+   CHECK(murmur_entropy_seed_begin(path, 1000u, 8u, two));
+   CHECK(memcmp(one, two, 32) != 0);
+   CHECK(memcmp(one + 32, two + 32, 32) != 0);
+
+   /* The generator built on it differs too. */
+   unsigned char drawn[32], other[32];
+   const bool was_ready = murmur_rng_ready();
+   CHECK(murmur_entropy_seed_begin(path, 2000u, 7u, two));
+   CHECK(murmur_rng_init(one, sizeof(one)));
+   CHECK(murmur_rng_bytes(drawn, sizeof(drawn)));
+   CHECK(murmur_rng_init(two, sizeof(two)));
+   CHECK(murmur_rng_bytes(other, sizeof(other)));
+   CHECK(memcmp(drawn, other, sizeof(drawn)) != 0);
+   /* Later tests find the generator as this one did. */
+   if (!was_ready) {
+      murmur_rng_shutdown();
+   }
+
+   /* Another file at the same moment. */
+   file[0] ^= 1u;
+   CHECK(murmur_entropy_seed_save(path, file));
+   CHECK(murmur_entropy_seed_begin(path, 1000u, 7u, two));
+   CHECK(memcmp(one, two, 32) != 0);
+   CHECK(memcmp(one + 32, two + 32, 32) != 0);
+
+   /* Reading it changes nothing on the card. */
+   CHECK(murmur_entropy_seed_load(path, after));
+   CHECK(memcmp(after, file, sizeof(file)) == 0);
+
+   /* The clock never stands in for a seed. */
+   static const unsigned char zero[MURMUR_ENTROPY_SEED_SIZE];
+   put_bytes_short(path);
+   memset(two, 0xa5, sizeof(two));
+   CHECK(!murmur_entropy_seed_begin(path, 1000u, 7u, two));
+   CHECK(memcmp(two, zero, sizeof(two)) == 0);
+   memset(two, 0xa5, sizeof(two));
+   CHECK(!murmur_entropy_seed_begin("/nonexistent-dir/x/entropy.bin", 1000u, 7u, two));
+   CHECK(memcmp(two, zero, sizeof(two)) == 0);
+}
+
+static void
 test_entropy_gather(const char *root)
 {
    begin("first-run seed from touch input");
@@ -3273,6 +3348,7 @@ main(int argc, char **argv)
    test_keyboard_multibyte();
    test_keyboard_display();
    test_entropy_gather(root);
+   test_entropy_boot_seed(root);
    test_listnav();
    test_selection_survives_a_shrinking_list();
    test_session_request_handshake();

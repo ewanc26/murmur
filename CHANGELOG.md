@@ -17,6 +17,8 @@ the GitHub release notes, so keep the `## [x.y.z] - date` headings exact.
 
 ### Changed
 
+- The entropy seed on the SD card is now combined with the console's clock before it is used, and `make bundle` writes a new seed each time it runs. ([#74](https://github.com/ewanc26/murmur/pull/74))
+
 - Fetching the certificate bundle now names any wanted root that is no longer in Mozilla's set, instead of leaving it out silently, and refuses a source holding fewer than 50 certificates. The README says what TLS Murmur uses, and that it has no post-quantum key exchange. ([#66](https://github.com/ewanc26/murmur/pull/66))
 
 - The app password field is now labelled legacy. It still works, and nobody is signed out. ([#45](https://github.com/ewanc26/murmur/issues/45))
