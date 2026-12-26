@@ -23,6 +23,8 @@ the GitHub release notes, so keep the `## [x.y.z] - date` headings exact.
 
 ### Fixed
 
+- A failed `openssl rand` during `make bundle` no longer leaves an empty or partial `entropy.bin` that later runs keep. One already left behind is not replaced: if `dist/wiiu/apps/murmur/entropy.bin` is not 64 bytes, delete it and bundle again. ([#70](https://github.com/ewanc26/murmur/issues/70))
+
 - A failed or refused `make bundle` no longer leaves the earlier `dist/wiiu/apps/murmur.wuhb` in place; it is moved to `build/`. An interrupted certificate fetch no longer leaves temporary files in the top of the repository (any already there can be deleted by hand). ([#69](https://github.com/ewanc26/murmur/pull/69))
 
 - `make bundle` now refuses to package without a usable certificate bundle, instead of producing an app that cannot connect. A plain `make` still builds offline, with a warning. ([#68](https://github.com/ewanc26/murmur/pull/68))
