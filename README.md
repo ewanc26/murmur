@@ -94,6 +94,10 @@ The Wii U gives homebrew no usable random number source, and without one every
 TLS handshake and every stored session key is guessable. So Murmur needs a seed
 file, and will not go online without one.
 
+If it cannot finish setting up from the seed, for example because the card
+cannot be written, it says `seed setup failed` and stays offline. Check that
+the SD card is writable and start Murmur again.
+
 `make bundle` makes one with `openssl rand`. If you install only the `.wuhb`,
 the first time Murmur starts it asks you to scribble on the GamePad until a bar
 fills, builds a seed from that, saves it, and asks you to start it again. I
