@@ -1,6 +1,8 @@
 #include "util/entropy.h"
 #include "util/log.h"
 
+#include <mbedtls/md.h>
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,6 +42,51 @@ murmur_entropy_seed_load(const char *path, unsigned char seed[MURMUR_ENTROPY_SEE
    }
 
    return true;
+}
+
+bool
+murmur_entropy_seed_begin(const char *path, uint64_t time, uint64_t tick,
+                         unsigned char seed[MURMUR_ENTROPY_SEED_SIZE])
+{
+   static const char label[] = "murmur.boot-seed.v1";
+   unsigned char input[sizeof(label) + 1 + MURMUR_ENTROPY_SEED_SIZE + 16];
+   unsigned char mixed[MURMUR_ENTROPY_SEED_SIZE];
+   unsigned char *const half = input + sizeof(label);
+   unsigned char *const stored = half + 1;
+   unsigned char *const clock = stored + MURMUR_ENTROPY_SEED_SIZE;
+
+   if (!seed) {
+      return false;
+   }
+   if (!murmur_entropy_seed_load(path, stored)) {
+      memset(seed, 0, MURMUR_ENTROPY_SEED_SIZE);
+      memset(input, 0, sizeof(input));
+      return false;
+   }
+
+   memcpy(input, label, sizeof(label));
+   for (int i = 0; i < 8; i++) {
+      clock[i] = (unsigned char) (time >> (56 - 8 * i));
+      clock[8 + i] = (unsigned char) (tick >> (56 - 8 * i));
+   }
+
+   /* Two domain-separated SHA-256 halves make the 64 bytes. */
+   const mbedtls_md_info_t *sha = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+   bool ok = sha != NULL;
+   for (int i = 0; ok && i < 2; i++) {
+      *half = (unsigned char) i;
+      ok = mbedtls_md(sha, input, sizeof(input), mixed + 32 * i) == 0;
+   }
+
+   if (ok) {
+      memcpy(seed, mixed, sizeof(mixed));
+   } else {
+      memset(seed, 0, MURMUR_ENTROPY_SEED_SIZE);
+      MURMUR_LOGE("entropy: could not prepare the working seed");
+   }
+   memset(input, 0, sizeof(input));
+   memset(mixed, 0, sizeof(mixed));
+   return ok;
 }
 
 bool
