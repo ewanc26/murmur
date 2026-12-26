@@ -158,9 +158,9 @@ SWEEP_SOURCES := $(filter-out \
 
 LINK_SOURCES := $(filter-out $(SRC)/main.c, $(SWEEP_SOURCES))
 
-.PHONY: all check sweep linkcheck mockup clean
+.PHONY: all check sweep linkcheck pairing mockup clean
 
-all: sweep linkcheck check
+all: sweep linkcheck check pairing
 
 #---------------------------------------------------------------------------------
 sweep:
@@ -206,6 +206,34 @@ else
 		-Wl,-rpath,$(abspath $(WOLFRAM_HOST_BUILD)) \
 		-Wl,-rpath,$(abspath $(dir $(WOLFRAM_CJSON)))
 	@echo "linkcheck ... ok"
+endif
+
+#---------------------------------------------------------------------------------
+# How the OAuth-node client is set up (pairing_main.c). Built like the link
+# check, plus MURMUR_E2E_HOST so it runs without a console's trust store or
+# entropy. It replaces two Wolfram functions, so it needs a shared libwolfram.
+# As with the link check, no host Wolfram build at all means a skip; a build
+# that has only the static archive fails, rather than passing unchecked.
+#---------------------------------------------------------------------------------
+PAIRING_BIN := $(OUT)/murmur-pairing
+WOLFRAM_SHARED_LIB := $(filter-out %.a,$(HAVE_WOLFRAM_LIB))
+
+pairing:
+ifeq ($(HAVE_WOLFRAM_LIB),)
+	@echo "pairing ... skipped (no host Wolfram build at $(WOLFRAM_HOST_BUILD))"
+else ifeq ($(WOLFRAM_SHARED_LIB),)
+	@echo "pairing ... FAILED: $(HAVE_WOLFRAM_LIB) is static; rebuild Wolfram with -DBUILD_SHARED_LIBS=ON" >&2
+	@exit 1
+else
+	@rm -rf $(OUT)/pairing-data
+	@mkdir -p $(OUT)/pairing-data
+	@$(CC) $(CFLAGS) -DMURMUR_HAS_WOLFRAM=1 -DMURMUR_E2E_HOST=1 -I$(WOLFRAM_ROOT)/include \
+		$(CJSON_CFLAGS) -o $(PAIRING_BIN) \
+		pairing_main.c linkcheck_stubs.c host_stubs.c $(LINK_SOURCES) \
+		$(WOLFRAM_SHARED_LIB) $(WOLFRAM_CJSON) $(LDLIBS) \
+		-Wl,-rpath,$(abspath $(WOLFRAM_HOST_BUILD)) \
+		-Wl,-rpath,$(abspath $(dir $(WOLFRAM_CJSON)))
+	@./$(PAIRING_BIN) $(OUT)/pairing-data
 endif
 
 #---------------------------------------------------------------------------------
