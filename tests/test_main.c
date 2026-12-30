@@ -493,7 +493,10 @@ test_session_store_zeroed_key(const char *root)
    }
    CHECK(murmur_session_store_clear());
 
-   /* The same when only an unfinished save is there. */
+   /* Only an unfinished save is there: a load does not read it, so the save
+    * keeps it aside with its zeroed key, as any unreadable session, and the
+    * new session gets a fresh key. Nothing is sealed under zeros and the
+    * unfinished save is not lost. */
    f = fopen(tmp_path, "wb");
    CHECK(f && fwrite(SEALED, 1, sizeof(SEALED), f) == sizeof(SEALED));
    if (f) {
@@ -505,13 +508,29 @@ test_session_store_zeroed_key(const char *root)
       fclose(f);
    }
    CHECK(murmur_session_store_save(&written));
+   CHECK(murmur_session_store_load(&read));
    f = fopen(key_path, "rb");
+   CHECK(f && fread(key, 1, sizeof(key), f) == sizeof(key) &&
+         memcmp(key, ZEROS, sizeof(ZEROS)) != 0);
+   if (f) {
+      fclose(f);
+   }
+   char kept_path[512];
+   snprintf(kept_path, sizeof(kept_path), "%s/users/0/kept-0/device.key", root);
+   f = fopen(kept_path, "rb");
    CHECK(f && fread(key, 1, sizeof(key), f) == sizeof(key) &&
          memcmp(key, ZEROS, sizeof(ZEROS)) == 0);
    if (f) {
       fclose(f);
    }
    CHECK(murmur_session_store_clear());
+   /* Leave no kept folder for the tests after this one. */
+   CHECK(remove(kept_path) == 0);
+   snprintf(kept_path, sizeof(kept_path), "%s/users/0/kept-0/session.dat.tmp",
+            root);
+   CHECK(remove(kept_path) == 0);
+   snprintf(kept_path, sizeof(kept_path), "%s/users/0/kept-0", root);
+   CHECK(rmdir(kept_path) == 0);
 }
 
 static void
