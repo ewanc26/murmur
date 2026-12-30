@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #define FILE_PREFIX "colibri-"
 /* A cache file is a few dozen KB at most (60 messages of up to 2 KB). Anything
@@ -62,6 +63,14 @@ write_root(const char *path, cJSON *root)
    char *text = cJSON_PrintUnformatted(root);
    cJSON_Delete(root);
    if (!text) {
+      return false;
+   }
+   /* A file over the read limit would be ignored on load, so writing one
+    * only spends the budget on a permanent miss. Keep the previous copy. */
+   if (strlen(text) > FILE_MAX) {
+      free(text);
+      MURMUR_LOGW("cache: not writing %s, over the %d KiB file limit", path,
+                  FILE_MAX / 1024);
       return false;
    }
 
@@ -144,6 +153,180 @@ new_root(const char *account, const char *key, const char *array_name, cJSON **a
    return root;
 }
 
+/* --- Budget and eviction --- */
+
+/*
+ * Only this module's exact file names are cache files:
+ *
+ *   colibri-spaces.json[.tmp]
+ *   colibri-ch-<8 hex>.json[.tmp]
+ *   colibri-msg-<8 hex>.json[.tmp]
+ *
+ * The .tmp forms are a save interrupted by a power cut. Everything else in
+ * the data root is not ours to delete: the sign-in files (session.dat,
+ * device.key, oauth.dat, oauth.tmp, oauth.key), the users/ folders holding
+ * each Wii U user's sign-in, and the entropy seed (entropy.bin) are named
+ * here as well as failing the pattern, so loosening the pattern one day
+ * cannot quietly start evicting them.
+ */
+static bool
+is_cache_name(const char *name)
+{
+   static const char *const protected_names[] = {
+      "session.dat", "device.key", "entropy.bin",
+      "oauth.dat",   "oauth.tmp",  "oauth.key",
+      "users",
+   };
+   for (size_t i = 0; i < sizeof protected_names / sizeof protected_names[0]; i++) {
+      if (strcmp(name, protected_names[i]) == 0) {
+         return false;
+      }
+   }
+
+   const char *rest = NULL;
+   if (strcmp(name, FILE_PREFIX "spaces.json") == 0 ||
+       strcmp(name, FILE_PREFIX "spaces.json.tmp") == 0) {
+      return true;
+   }
+   if (strncmp(name, FILE_PREFIX "ch-", strlen(FILE_PREFIX "ch-")) == 0) {
+      rest = name + strlen(FILE_PREFIX "ch-");
+   } else if (strncmp(name, FILE_PREFIX "msg-", strlen(FILE_PREFIX "msg-")) == 0) {
+      rest = name + strlen(FILE_PREFIX "msg-");
+   } else {
+      return false;
+   }
+   for (int i = 0; i < 8; i++) {
+      const char c = rest[i];
+      const bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
+                       (c >= 'A' && c <= 'F');
+      if (!hex) {
+         return false;
+      }
+   }
+   return strcmp(rest + 8, ".json") == 0 || strcmp(rest + 8, ".json.tmp") == 0;
+}
+
+struct cache_entry {
+   char name[32]; /* the longest cache name is 29 characters */
+   uint64_t size;
+   int64_t written; /* st_mtime, seconds */
+};
+
+/* Least recently written first. FAT stamps writes two seconds apart at
+ * finest, so files from one burst tie; the name breaks the tie so the
+ * order is at least the same on every run. */
+static int
+entry_order(const void *a, const void *b)
+{
+   const struct cache_entry *ea = a;
+   const struct cache_entry *eb = b;
+   if (ea->written != eb->written) {
+      return ea->written < eb->written ? -1 : 1;
+   }
+   return strcmp(ea->name, eb->name);
+}
+
+/*
+ * Evict until the cache fits `budget_bytes`. `keep` names the file a save
+ * has just written: it is the most recently written by definition, but its
+ * stamp can tie with older files, so it is exempt rather than left to the
+ * tie-break. NULL keeps nothing.
+ */
+static int
+enforce_budget(uint64_t budget_bytes, const char *keep)
+{
+   const char *root = murmur_data_root();
+   if (!root) {
+      return 0;
+   }
+   DIR *dir = opendir(root);
+   if (!dir) {
+      return 0;
+   }
+
+   struct cache_entry *entries = NULL;
+   size_t count = 0;
+   size_t capacity = 0;
+   uint64_t total = 0;
+   bool failed = false;
+   struct dirent *ent;
+   while (!failed && (ent = readdir(dir)) != NULL) {
+      if (!is_cache_name(ent->d_name)) {
+         continue;
+      }
+      char path[MURMUR_PATH_MAX];
+      struct stat st;
+      if (!murmur_data_path(path, sizeof path, ent->d_name) || stat(path, &st) != 0 ||
+          !S_ISREG(st.st_mode) || st.st_size < 0) {
+         /* A directory wearing a cache name, or a file that went away
+          * mid-scan: not counted, never removed. */
+         continue;
+      }
+      if (count == capacity) {
+         const size_t grown = capacity ? capacity * 2 : 64;
+         struct cache_entry *next = realloc(entries, grown * sizeof *next);
+         if (!next) {
+            failed = true;
+            break;
+         }
+         entries = next;
+         capacity = grown;
+      }
+      struct cache_entry *e = &entries[count++];
+      /* is_cache_name has already bounded this to 29 characters. */
+      snprintf(e->name, sizeof e->name, "%.29s", ent->d_name);
+      e->size = (uint64_t) st.st_size;
+      e->written = (int64_t) st.st_mtime;
+      total += e->size;
+   }
+   closedir(dir);
+   if (failed || total <= budget_bytes) {
+      free(entries);
+      return 0;
+   }
+
+   qsort(entries, count, sizeof *entries, entry_order);
+   int evicted = 0;
+   uint64_t freed = 0;
+   for (size_t i = 0; i < count && total > budget_bytes; i++) {
+      if (keep && strcmp(entries[i].name, keep) == 0) {
+         continue;
+      }
+      char path[MURMUR_PATH_MAX];
+      if (murmur_data_path(path, sizeof path, entries[i].name) && remove(path) == 0) {
+         total -= entries[i].size;
+         freed += entries[i].size;
+         evicted++;
+      } else {
+         MURMUR_LOGW("cache: could not evict %s", entries[i].name);
+      }
+   }
+   free(entries);
+   if (evicted > 0) {
+      MURMUR_LOGI("cache: evicted %d file(s), %llu KiB, to fit the %llu KiB budget",
+                  evicted, (unsigned long long) (freed / 1024),
+                  (unsigned long long) (budget_bytes / 1024));
+   }
+   return evicted;
+}
+
+int
+murmur_colibri_cache_enforce_budget(uint64_t budget_bytes)
+{
+   return enforce_budget(budget_bytes, NULL);
+}
+
+/* After a save: trim to the budget, keeping the file just written. */
+static bool
+saved(const char *path, bool ok)
+{
+   if (ok) {
+      const char *name = strrchr(path, '/');
+      enforce_budget(MURMUR_COLIBRI_CACHE_BUDGET_BYTES, name ? name + 1 : path);
+   }
+   return ok;
+}
+
 /* --- Spaces --- */
 
 bool
@@ -172,7 +355,7 @@ murmur_colibri_cache_save_spaces(const char *account, const murmur_space_list *l
       cJSON_AddBoolToObject(o, "unavailable", s->unavailable);
       cJSON_AddItemToArray(items, o);
    }
-   return write_root(path, root);
+   return saved(path, write_root(path, root));
 }
 
 bool
@@ -243,7 +426,7 @@ murmur_colibri_cache_save_channels(const char *account, const murmur_channel_lis
       cJSON_AddNumberToObject(o, "mentions", c->mentions);
       cJSON_AddItemToArray(items, o);
    }
-   return write_root(path, root);
+   return saved(path, write_root(path, root));
 }
 
 bool
@@ -425,7 +608,7 @@ murmur_colibri_cache_save_messages(const char *account, const murmur_message_lis
       }
       cJSON_AddItemToArray(items, o);
    }
-   return write_root(path, root);
+   return saved(path, write_root(path, root));
 }
 
 bool
