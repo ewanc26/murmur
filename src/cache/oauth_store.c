@@ -172,7 +172,10 @@ murmur_oauth_store_save(const murmur_oauth_record *record)
    }
 
    unsigned char key[MURMUR_STORE_KEY_SIZE];
-   if (!murmur_store_key(key_path, key, true)) {
+   /* A zeroed key is kept while a session file is there: it may be sealed
+    * under it, and replacing the key ahead of the file would lose that
+    * sign-in to a failed save. With nothing beside it, a new key is made. */
+   if (!murmur_store_key(key_path, key, true, murmur_oauth_store_present())) {
       return false;
    }
 
@@ -242,7 +245,7 @@ murmur_oauth_store_load(murmur_oauth_record *out)
    }
 
    unsigned char key[MURMUR_STORE_KEY_SIZE];
-   if (!murmur_store_key(key_path, key, false)) {
+   if (!murmur_store_key(key_path, key, false, false)) {
       return false;
    }
 
@@ -281,8 +284,10 @@ murmur_oauth_store_clear(void)
    for (file_kind kind = FILE_STATE; kind <= FILE_KEY; kind++) {
       char path[MURMUR_PATH_MAX];
       const bool gone = path_for(path, sizeof(path), kind) && murmur_store_shred(path);
-      /* A key left alone signs nobody in. */
-      ok = (gone || kind == FILE_KEY) && ok;
+      /* The key counts too: left behind, it is still part of the sign-in on
+       * the card, and a half-erased one is zeros of the right length. Saying
+       * so is what lets sign-out report it instead of claiming a clean card. */
+      ok = gone && ok;
    }
    return ok;
 }
@@ -361,10 +366,9 @@ probe_files(unsigned char *file, size_t cap, murmur_oauth_record *out)
        !read_whole(path, key, sizeof(key), &key_len)) {
       return PROBE_UNKNOWN;
    }
-   unsigned char any = 0;
-   for (size_t i = 0; key_len == MURMUR_STORE_KEY_SIZE && i < key_len; i++) {
-      any |= key[i];
-   }
+   /* A key of zeros still opens what an earlier build sealed under it, so
+    * only its length decides whether it can be tried. */
+   const bool key_whole = key_len == MURMUR_STORE_KEY_SIZE;
    probe_result result = PROBE_BAD;
    for (file_kind kind = FILE_STATE; kind <= FILE_TEMP; kind++) {
       size_t len = 0;
@@ -372,7 +376,7 @@ probe_files(unsigned char *file, size_t cap, murmur_oauth_record *out)
          result = PROBE_UNKNOWN;
          break;
       }
-      if (any != 0 && len >= HEADER_SIZE + 4 && memcmp(file, MAGIC, MAGIC_LEN) == 0 &&
+      if (key_whole && len >= HEADER_SIZE + 4 && memcmp(file, MAGIC, MAGIC_LEN) == 0 &&
           file[MAGIC_LEN] == VERSION &&
           murmur_store_crypt(key, file + MAGIC_LEN + 8, file + HEADER_SIZE,
                              len - HEADER_SIZE) &&
@@ -416,8 +420,8 @@ murmur_oauth_store_discard_unreadable(void)
       gone = path_for(path, sizeof(path), kind) && murmur_store_shred(path) && gone;
    }
    char key_path[MURMUR_PATH_MAX];
-   /* A half-erased key is zeros of the right length, which the next save would
-    * seal with: it has to go too. */
+   /* The key goes too, or the erase is only partly done and reported as
+    * failed: a half-erased one is zeros of the right length. */
    gone = gone && path_for(key_path, sizeof(key_path), FILE_KEY) &&
           murmur_store_shred(key_path);
    return gone ? MURMUR_OAUTH_DISCARD_ERASED : MURMUR_OAUTH_DISCARD_FAILED;
