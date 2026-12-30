@@ -135,8 +135,28 @@ murmur_store_random(unsigned char *out, size_t len, const char *purpose)
 
 /* --- device key --- */
 
+/* A session or unfinished save is there, readable or not. */
+static bool
+has_session_file(void)
+{
+   static const char *const NAMES[] = { SESSION_FILE, SESSION_TMP_FILE };
+   char path[MURMUR_PATH_MAX];
+   struct stat st;
+   bool present = false;
+   for (size_t i = 0; i < sizeof(NAMES) / sizeof(NAMES[0]); i++) {
+      if (murmur_user_path(path, sizeof(path), NAMES[i])) {
+         errno = 0;
+         /* A directory in the way holds no sign-in. */
+         present = (stat(path, &st) == 0 ? S_ISREG(st.st_mode) : errno != ENOENT) ||
+                   present;
+      }
+   }
+   return present;
+}
+
 bool
-murmur_store_key(const char *path, unsigned char key[DEVICE_KEY_SIZE], bool create)
+murmur_store_key(const char *path, unsigned char key[DEVICE_KEY_SIZE], bool create,
+                 bool keep_zero)
 {
    FILE *f = fopen(path, "rb");
    if (f) {
@@ -145,16 +165,18 @@ murmur_store_key(const char *path, unsigned char key[DEVICE_KEY_SIZE], bool crea
        * rather than silently keying off a prefix of something else. */
       bool exact = (read == DEVICE_KEY_SIZE) && (fgetc(f) == EOF);
       fclose(f);
-      /* All zeros is what a cut-short erase leaves, and is no key. */
+      /* All zeros is what a cut-short erase leaves, and anyone could use it,
+       * so a new one is made before sealing. Not while a session file may be
+       * sealed under this one: replacing the key ahead of the file would lose
+       * that sign-in to a failed save, and reading with it costs nothing. */
       unsigned char any = 0;
       for (size_t i = 0; exact && i < DEVICE_KEY_SIZE; i++) {
          any |= key[i];
       }
-      exact = exact && any != 0;
-      if (exact) {
+      if (exact && (!create || any != 0 || keep_zero)) {
          return true;
       }
-      MURMUR_LOGW("session store: a key file is not %d bytes",
+      MURMUR_LOGW("session store: a key file is not a usable %d-byte key",
                   DEVICE_KEY_SIZE);
       murmur_store_wipe(key, DEVICE_KEY_SIZE);
    }
@@ -190,13 +212,17 @@ murmur_store_key(const char *path, unsigned char key[DEVICE_KEY_SIZE], bool crea
    return true;
 }
 
-/* Load the per-installation key, creating it on first use. */
+/* Load the per-installation key, creating it on first use. A zeroed key is
+ * kept while a session beside it, or an older one still waiting in the data
+ * directory, may be sealed under it; it is replaced after the next sign-out. */
 static bool
 device_key(unsigned char key[DEVICE_KEY_SIZE], bool create)
 {
    char path[MURMUR_PATH_MAX];
    return data_file(path, sizeof(path), DEVICE_KEY_FILE) &&
-          murmur_store_key(path, key, create);
+          murmur_store_key(path, key, create,
+                           create && (has_session_file() ||
+                                      murmur_userdata_key_seals_legacy()));
 }
 
 /* --- payload codec --- */
@@ -322,19 +348,7 @@ murmur_store_crypt(const unsigned char key[DEVICE_KEY_SIZE],
 static bool
 holds_unreadable_session(void)
 {
-   static const char *const NAMES[] = { SESSION_FILE, SESSION_TMP_FILE };
-   char path[MURMUR_PATH_MAX];
-   struct stat st;
-   bool present = false;
-   for (size_t i = 0; i < sizeof(NAMES) / sizeof(NAMES[0]); i++) {
-      if (murmur_user_path(path, sizeof(path), NAMES[i])) {
-         errno = 0;
-         /* A directory in the way holds no sign-in. */
-         present = (stat(path, &st) == 0 ? S_ISREG(st.st_mode) : errno != ENOENT) ||
-                   present;
-      }
-   }
-   if (!present) {
+   if (!has_session_file()) {
       return false;
    }
    static murmur_stored_session probe;

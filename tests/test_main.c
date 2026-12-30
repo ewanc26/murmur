@@ -408,6 +408,112 @@ test_session_store_roundtrip(const char *root)
    memset(&read, 0, sizeof(read));
 }
 
+/* An erase cut short leaves a key of zeros, which anyone could use. */
+static void
+test_session_store_zeroed_key(const char *root)
+{
+   begin("a key file of zeros is not a key");
+
+   char session_path[512];
+   char tmp_path[512];
+   char key_path[512];
+   snprintf(session_path, sizeof(session_path), "%s/users/0/session.dat", root);
+   snprintf(tmp_path, sizeof(tmp_path), "%s/users/0/session.dat.tmp", root);
+   snprintf(key_path, sizeof(key_path), "%s/users/0/device.key", root);
+   static const unsigned char ZEROS[32];
+
+   murmur_stored_session written;
+   fill_session(&written);
+   murmur_stored_session read;
+
+   /* A lone key: a session beside it would be moved aside, key and all. */
+   CHECK(murmur_session_store_clear());
+   FILE *f = fopen(key_path, "wb");
+   CHECK(f && fwrite(ZEROS, 1, sizeof(ZEROS), f) == sizeof(ZEROS));
+   if (f) {
+      fclose(f);
+   }
+   CHECK(murmur_session_store_save(&written));
+   unsigned char key[32] = { 0 };
+   f = fopen(key_path, "rb");
+   CHECK(f && fread(key, 1, sizeof(key), f) == sizeof(key));
+   if (f) {
+      fclose(f);
+   }
+   CHECK(memcmp(key, ZEROS, sizeof(ZEROS)) != 0);
+   CHECK(murmur_session_store_load(&read));
+   CHECK_STR(read.handle, written.handle);
+   CHECK(murmur_session_store_clear());
+
+   /* A session already sealed under zeros, as an earlier build could write
+    * it (made from fill_session() with made-up data). It still reads, and
+    * its key is left while it is there: replacing it ahead of the file would
+    * lose the sign-in to a failed save. */
+   static const unsigned char SEALED[] = {
+      0x4d, 0x55, 0x52, 0x4d, 0x55, 0x52, 0x53, 0x4e, 0x01, 0x00, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+      0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0xf5, 0x12, 0x72, 0x4f,
+      0x0c, 0x9f, 0xdc, 0x38, 0xe3, 0x2a, 0x47, 0x05, 0xbc, 0xd4, 0x4c, 0x6d,
+      0xc5, 0xbc, 0x97, 0x37, 0xcd, 0x53, 0x91, 0x83, 0xdd, 0x15, 0xb3, 0x7d,
+      0xbe, 0xdf, 0x44, 0x8a, 0x79, 0xd8, 0xa1, 0x77, 0x9e, 0xb0, 0x90, 0x7e,
+      0xf8, 0x0a, 0x9d, 0xff, 0x5f, 0x26, 0xfe, 0xee, 0x42, 0x53, 0xbf, 0x47,
+      0xb2, 0x30, 0xb8, 0x7f, 0xc9, 0x28, 0xd1, 0x80, 0x32, 0x49, 0xef, 0x33,
+      0x3c, 0xe2, 0x8f, 0xe8, 0x57, 0x6e, 0xa5, 0x88, 0xfc, 0x66, 0x50, 0x4f,
+      0x7b, 0xa7, 0x7d, 0x83, 0x74, 0x9a, 0xbc, 0xd8, 0xd2, 0xa0, 0x7b, 0xe7,
+      0x6e, 0x15, 0xed, 0x2f, 0x58, 0x0b, 0x98, 0x9f, 0xfd, 0xf9, 0x45, 0xdd,
+      0xc9, 0xde, 0xba, 0x72, 0x26, 0xbd, 0xa5, 0x4d, 0x79, 0xd8, 0x09, 0x8d,
+      0x4b, 0x25, 0xda, 0xff, 0x86, 0x76, 0xa4, 0xfd, 0xf6, 0x60, 0xd6, 0xa3,
+      0x91, 0x81, 0xfc, 0xbf, 0xf7, 0xb2, 0xc0, 0x7b, 0x70, 0xe5, 0xbd, 0xfc,
+      0x6b, 0x37, 0xcd, 0x62, 0xd6, 0x3e, 0x18, 0x32, 0x3f, 0x72, 0xb1, 0xc2,
+      0xf2, 0xb3, 0xc8, 0x3a, 0x1f, 0x9c, 0x53, 0xbb, 0xf7, 0x29, 0xfd, 0x83,
+      0x39, 0x99, 0x7f, 0x9e, 0x33, 0x4b, 0x52, 0x41, 0xf7, 0xaf, 0x60, 0xca,
+      0xcb, 0xb3, 0xa5, 0xba, 0x95, 0x7b, 0xf8, 0xb2, 0xb8, 0x94, 0x8c, 0x8d,
+      0x2b, 0xab, 0x5f, 0x98, 0x52, 0x0f, 0xb3, 0x29, 0x99, 0x51, 0x11, 0xfe,
+      0x20, 0x7c, 0x15, 0xe1, 0x06, 0x70, 0xc1, 0xb4,
+   };
+   f = fopen(session_path, "wb");
+   CHECK(f && fwrite(SEALED, 1, sizeof(SEALED), f) == sizeof(SEALED));
+   if (f) {
+      fclose(f);
+   }
+   f = fopen(key_path, "wb");
+   CHECK(f && fwrite(ZEROS, 1, sizeof(ZEROS), f) == sizeof(ZEROS));
+   if (f) {
+      fclose(f);
+   }
+   CHECK(murmur_session_store_load(&read));
+   CHECK_STR(read.handle, written.handle);
+   CHECK(murmur_session_store_save(&read));
+   CHECK(murmur_session_store_load(&read));
+   f = fopen(key_path, "rb");
+   CHECK(f && fread(key, 1, sizeof(key), f) == sizeof(key) &&
+         memcmp(key, ZEROS, sizeof(ZEROS)) == 0);
+   if (f) {
+      fclose(f);
+   }
+   CHECK(murmur_session_store_clear());
+
+   /* The same when only an unfinished save is there. */
+   f = fopen(tmp_path, "wb");
+   CHECK(f && fwrite(SEALED, 1, sizeof(SEALED), f) == sizeof(SEALED));
+   if (f) {
+      fclose(f);
+   }
+   f = fopen(key_path, "wb");
+   CHECK(f && fwrite(ZEROS, 1, sizeof(ZEROS), f) == sizeof(ZEROS));
+   if (f) {
+      fclose(f);
+   }
+   CHECK(murmur_session_store_save(&written));
+   f = fopen(key_path, "rb");
+   CHECK(f && fread(key, 1, sizeof(key), f) == sizeof(key) &&
+         memcmp(key, ZEROS, sizeof(ZEROS)) == 0);
+   if (f) {
+      fclose(f);
+   }
+   CHECK(murmur_session_store_clear());
+}
+
 static void
 test_session_store_clear(const char *root)
 {
@@ -3322,6 +3428,15 @@ test_userdata_keeps_sealing_key(const char *root)
    spill(dir, "users/0/device.key", keep_key, key_size);
    CHECK(murmur_userdata_init(TEST_USER_A) == MURMUR_USERDATA_READY);
    CHECK(signed_in_as("older.test"));
+
+   /* A zeroed key that may be all that opens a waiting session stays too. */
+   half_taken(root, "sealing-zeros", "session.dat", dir, sizeof(dir));
+   static const char ZEROS[32];
+   spill(dir, "users/0/device.key", ZEROS, sizeof(ZEROS));
+   sign_in("rejected.test");
+   static char now_key[SLURP_MAX];
+   CHECK(slurp(dir, "users/0/device.key", now_key) == (long) sizeof(ZEROS) &&
+         memcmp(now_key, ZEROS, sizeof(ZEROS)) == 0);
 }
 
 static bool
@@ -3622,9 +3737,9 @@ test_key_path_is_not_logged(const char *root)
    put_file(root, "oauth-8000abcd.key", "short");
    unsigned char key[32];
    murmur_test_log_capture_start();
-   CHECK(!murmur_store_key(path, key, false));
+   CHECK(!murmur_store_key(path, key, false, false));
    const char *log = murmur_test_log_capture_stop();
-   CHECK(strstr(log, "is not 32 bytes") != NULL);
+   CHECK(strstr(log, "is not a usable 32-byte key") != NULL);
    CHECK(strstr(log, "8000abcd") == NULL);
    remove(path);
 }
@@ -3656,6 +3771,7 @@ main(int argc, char **argv)
    test_normalise_service();
    test_rng();
    test_session_store_roundtrip(root);
+   test_session_store_zeroed_key(root);
    test_session_store_clear(root);
    test_session_store_rejects_damage(root);
    test_session_store_needs_entropy();

@@ -498,9 +498,11 @@ murmur_session_forget_oauth(bool *erased)
    if (erased) {
       *erased = cleared;
    }
-   if (!found && !cleared) {
-      revoked = false; /* something is there, and the server was not told */
+   if (!found && !cleared && murmur_oauth_store_present()) {
+      revoked = false; /* a session file is there, and the server was not told */
    }
+   /* A key that would not erase is reported through `erased` alone: it signs
+    * nobody in, so it does not make the revocation unconfirmed. */
    return revoked;
 }
 

@@ -29,6 +29,8 @@ the GitHub release notes, so keep the `## [x.y.z] - date` headings exact.
 
 ### Fixed
 
+- Signing out now says so if the QR-code sign-in's key file could not be erased, instead of reporting a clean card. A key file left as all zeros by an interrupted erase is replaced at the next sign-in, but while a saved session may depend on it, it is kept until you sign out, and a session an earlier build sealed under one still reads. ([#52](https://github.com/ewanc26/murmur/issues/52))
+
 - `make bundle` now refuses a `dist/wiiu/apps/murmur/entropy.bin` that is not 64 bytes and says to delete it. It also puts the `.wuhb` in `dist/` only once a good seed is there. ([#72](https://github.com/ewanc26/murmur/pull/72))
 
 - A failed `openssl rand` during `make bundle` no longer leaves an empty or partial `entropy.bin` that later runs keep. One already left behind is not replaced: `make bundle` now says to delete it (see above); then bundle again and copy the new one over the copy on your SD card. ([#70](https://github.com/ewanc26/murmur/issues/70))
