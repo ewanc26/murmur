@@ -45,6 +45,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <utime.h>
 
 #include "test_oauth.h"
 
@@ -1998,6 +1999,224 @@ test_colibri_cache(void)
    CHECK(murmur_colibri_cache_hash("a") != murmur_colibri_cache_hash("b"));
 }
 
+/* A file of `size` bytes in the data root, stamped `written` (epoch seconds),
+ * so eviction order can be set exactly. Parent folders must already exist. */
+static void
+cache_fixture(const char *name, size_t size, long written)
+{
+   char path[512];
+   snprintf(path, sizeof path, "%s/%s", murmur_data_root(), name);
+   FILE *f = fopen(path, "wb");
+   CHECK(f != NULL);
+   if (!f) {
+      return;
+   }
+   static const char filler[4096] = {0};
+   size_t left = size;
+   bool wrote = true;
+   while (left > 0) {
+      const size_t chunk = left < sizeof filler ? left : sizeof filler;
+      wrote = fwrite(filler, 1, chunk, f) == chunk && wrote;
+      left -= chunk;
+   }
+   CHECK(wrote);
+   CHECK(fclose(f) == 0);
+   const struct utimbuf stamp = { .actime = written, .modtime = written };
+   CHECK(utime(path, &stamp) == 0);
+}
+
+static bool
+cache_fixture_exists(const char *name)
+{
+   char path[512];
+   snprintf(path, sizeof path, "%s/%s", murmur_data_root(), name);
+   struct stat st;
+   return stat(path, &st) == 0;
+}
+
+static void
+cache_fixture_remove(const char *name)
+{
+   char path[512];
+   snprintf(path, sizeof path, "%s/%s", murmur_data_root(), name);
+   remove(path);
+}
+
+static void
+test_colibri_cache_budget(const char *root)
+{
+   begin("Colibri: SD card cache budget and eviction");
+
+   /* A data root of its own: the protected fixtures below use the real
+    * sign-in and seed names, which must not be the suite's own files. */
+   char dir[512];
+   snprintf(dir, sizeof dir, "%s/cache-budget", root);
+   char cmd[600];
+   snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
+   CHECK(system(cmd) == 0);
+   murmur_test_set_root(dir);
+   CHECK(MURMUR_COLIBRI_CACHE_BUDGET_BYTES == 4u * 1024u * 1024u);
+
+   /* Under the budget, nothing goes. */
+   cache_fixture("colibri-msg-00000001.json", 300, 1000);
+   cache_fixture("colibri-msg-00000002.json", 300, 2000);
+   cache_fixture("colibri-msg-00000003.json", 300, 3000);
+   CHECK(murmur_colibri_cache_enforce_budget(1000) == 0);
+   CHECK(cache_fixture_exists("colibri-msg-00000001.json"));
+
+   /* Over it, the least recently written goes first, one at a time until
+    * the total fits. */
+   CHECK(murmur_colibri_cache_enforce_budget(600) == 1);
+   CHECK(!cache_fixture_exists("colibri-msg-00000001.json"));
+   CHECK(cache_fixture_exists("colibri-msg-00000002.json"));
+   CHECK(cache_fixture_exists("colibri-msg-00000003.json"));
+   CHECK(murmur_colibri_cache_enforce_budget(300) == 1);
+   CHECK(!cache_fixture_exists("colibri-msg-00000002.json"));
+   CHECK(cache_fixture_exists("colibri-msg-00000003.json"));
+   murmur_colibri_cache_clear();
+
+   /* Equal stamps (FAT writes two seconds apart at finest) break by name,
+    * so the order is deterministic. */
+   cache_fixture("colibri-ch-0000000b.json", 300, 5000);
+   cache_fixture("colibri-ch-0000000a.json", 300, 5000);
+   CHECK(murmur_colibri_cache_enforce_budget(300) == 1);
+   CHECK(!cache_fixture_exists("colibri-ch-0000000a.json"));
+   CHECK(cache_fixture_exists("colibri-ch-0000000b.json"));
+   murmur_colibri_cache_clear();
+
+   /* A save interrupted by a power cut leaves a .tmp; it is cache, counts
+    * towards the budget and evicts like the rest. */
+   cache_fixture("colibri-msg-00000004.json.tmp", 300, 1000);
+   cache_fixture("colibri-msg-00000005.json", 300, 2000);
+   CHECK(murmur_colibri_cache_enforce_budget(300) == 1);
+   CHECK(!cache_fixture_exists("colibri-msg-00000004.json.tmp"));
+   CHECK(cache_fixture_exists("colibri-msg-00000005.json"));
+   murmur_colibri_cache_clear();
+
+   /*
+    * The protected neighbours: sign-in files, users/ and the entropy seed
+    * share the data root and are older and larger than any cache file here.
+    * Even a zero budget must leave every one of them, and anything that is
+    * not exactly a cache name, untouched.
+    */
+   static const char *const protected_names[] = {
+      "session.dat", "device.key", "entropy.bin",
+      "oauth.dat",   "oauth.tmp",  "oauth.key",
+      "murmur.log",
+      /* Near misses: cache-shaped, but not names this module writes. */
+      "colibri-notes.json",
+      "colibri-msg-zzzzzzzz.json",
+      "colibri-msg-1234567.json",
+      "colibri-msg-123456789.json",
+      "colibri-spaces.json.bak",
+   };
+   for (size_t i = 0; i < sizeof protected_names / sizeof protected_names[0]; i++) {
+      cache_fixture(protected_names[i], 5000, 100);
+   }
+   char users_dir[512];
+   snprintf(users_dir, sizeof users_dir, "%s/users", murmur_data_root());
+   CHECK(mkdir(users_dir, 0777) == 0);
+   char user_dir[512];
+   snprintf(user_dir, sizeof user_dir, "%s/users/1", murmur_data_root());
+   CHECK(mkdir(user_dir, 0777) == 0);
+   cache_fixture("users/1/session.dat", 5000, 100);
+   cache_fixture("users/1/device.key", 5000, 100);
+   /* A directory wearing a cache name is not a file and is not removed. */
+   char dir_name[512];
+   snprintf(dir_name, sizeof dir_name, "%s/colibri-msg-abcdef12.json", murmur_data_root());
+   CHECK(mkdir(dir_name, 0777) == 0);
+
+   cache_fixture("colibri-spaces.json", 300, 1000);
+   cache_fixture("colibri-msg-00000006.json", 300, 2000);
+   CHECK(murmur_colibri_cache_enforce_budget(0) == 2);
+   CHECK(!cache_fixture_exists("colibri-spaces.json"));
+   CHECK(!cache_fixture_exists("colibri-msg-00000006.json"));
+   for (size_t i = 0; i < sizeof protected_names / sizeof protected_names[0]; i++) {
+      CHECK(cache_fixture_exists(protected_names[i]));
+   }
+   CHECK(cache_fixture_exists("users/1/session.dat"));
+   CHECK(cache_fixture_exists("users/1/device.key"));
+   CHECK(cache_fixture_exists("colibri-msg-abcdef12.json"));
+   for (size_t i = 0; i < sizeof protected_names / sizeof protected_names[0]; i++) {
+      cache_fixture_remove(protected_names[i]);
+   }
+   cache_fixture_remove("users/1/session.dat");
+   cache_fixture_remove("users/1/device.key");
+   rmdir(user_dir);
+   rmdir(users_dir);
+   rmdir(dir_name);
+
+   /*
+    * A save trims to the real budget and never evicts the file it just
+    * wrote: nine files at the 512 KiB per-file limit are already over
+    * 4 MiB, so saving the Spaces list evicts the two oldest and keeps the
+    * rest, newest included.
+    */
+   char name[64];
+   for (int i = 0; i < 9; i++) {
+      snprintf(name, sizeof name, "colibri-msg-%08x.json", 0x100 + i);
+      cache_fixture(name, 512u * 1024u, 1000 + i * 1000);
+   }
+   murmur_space_list spaces, spaces_in;
+   murmur_space_list_reset(&spaces);
+   spaces.count = 1;
+   snprintf(spaces.items[0].did, sizeof spaces.items[0].did, "did:plc:a");
+   snprintf(spaces.items[0].name, sizeof spaces.items[0].name, "Alpha");
+   CHECK(murmur_colibri_cache_save_spaces("did:plc:me", &spaces));
+   CHECK(!cache_fixture_exists("colibri-msg-00000100.json"));
+   CHECK(!cache_fixture_exists("colibri-msg-00000101.json"));
+   CHECK(cache_fixture_exists("colibri-msg-00000102.json"));
+   CHECK(cache_fixture_exists("colibri-msg-00000108.json"));
+   CHECK(murmur_colibri_cache_load_spaces("did:plc:me", &spaces_in));
+   CHECK(spaces_in.count == 1);
+   murmur_colibri_cache_clear();
+
+   /*
+    * A window with every field at its cap serialises past the 512 KiB read
+    * limit. It is refused, not written unreadable, and no file appears.
+    */
+   static murmur_message_list big;
+   murmur_message_list_reset(&big);
+   snprintf(big.channel, sizeof big.channel, "%s", CH_CANON);
+   big.count = MURMUR_MESSAGES_MAX;
+   for (int i = 0; i < big.count; i++) {
+      murmur_message *m = &big.items[i];
+      memset(m, 0, sizeof *m);
+      memset(m->uri, 'u', sizeof m->uri - 1);
+      memset(m->rkey, 'r', sizeof m->rkey - 1);
+      memset(m->placement, 'p', sizeof m->placement - 1);
+      memset(m->text, 'a', sizeof m->text - 1);
+      memset(m->author_did, 'd', sizeof m->author_did - 1);
+      memset(m->author_handle, 'h', sizeof m->author_handle - 1);
+      memset(m->author_name, 'n', sizeof m->author_name - 1);
+      memset(m->created_at, 't', sizeof m->created_at - 1);
+      m->attachment_count = MURMUR_ATTACHMENTS_MAX;
+      m->attachment_total = MURMUR_ATTACHMENTS_MAX;
+      for (int a = 0; a < m->attachment_count; a++) {
+         memset(m->attachments[a].alt, 'x', sizeof m->attachments[a].alt - 1);
+         memset(m->attachments[a].key, 'k', sizeof m->attachments[a].key - 1);
+         memset(m->attachments[a].name, 'n', sizeof m->attachments[a].name - 1);
+         memset(m->attachments[a].mime, 'm', sizeof m->attachments[a].mime - 1);
+      }
+      m->has_embed = true;
+      memset(m->embed.uri, 'e', sizeof m->embed.uri - 1);
+      memset(m->embed.title, 't', sizeof m->embed.title - 1);
+      memset(m->embed.site, 's', sizeof m->embed.site - 1);
+      memset(m->embed.description, 'd', sizeof m->embed.description - 1);
+      m->forwarded = true;
+      memset(m->forward_source, 's', sizeof m->forward_source - 1);
+      memset(m->forward_text, 'f', sizeof m->forward_text - 1);
+   }
+   CHECK(!murmur_colibri_cache_save_messages("did:plc:me", &big));
+   static murmur_message_list big_in;
+   CHECK(!murmur_colibri_cache_load_messages("did:plc:me", CH_CANON, 0, &big_in));
+   murmur_colibri_cache_clear();
+
+   /* Back to the directory and user the other tests use. */
+   murmur_test_set_root(root);
+   CHECK(murmur_userdata_init(TEST_USER) == MURMUR_USERDATA_READY);
+}
+
 static void
 test_memreport(void)
 {
@@ -3467,6 +3686,7 @@ main(int argc, char **argv)
    test_colibri_grouping();
    test_colibri_send_body();
    test_colibri_cache();
+   test_colibri_cache_budget(root);
    test_memreport();
    test_userdata(root);
    test_key_path_is_not_logged(root);
