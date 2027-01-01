@@ -326,6 +326,19 @@ murmur_session_run_messages(const murmur_job_input *in, murmur_job_result *r,
 
 /* --- Sending --- */
 
+/* How long a saved record key may be written again. Colibri places a message by
+ * when it arrived only while its key is under 15 minutes old; after that it
+ * goes back to where the key says, above whatever was said since. */
+#define UNSENT_REUSE_SECONDS (5 * 60)
+
+static bool
+unsent_is_fresh(void)
+{
+   int64_t then = 0;
+   return wf_time_parse_rfc3339(g_session.unsent.created_at, &then) == WF_OK &&
+          murmur_time_now() - then < UNSENT_REUSE_SECONDS;
+}
+
 /* Ask the AppView where this account's space repos live. A failure leaves
  * the mode UNKNOWN, which routes to the PDS, as Colibri's client does. */
 static void
@@ -378,9 +391,24 @@ murmur_session_run_send(const murmur_job_input *in, murmur_job_result *r,
    SDL_LockMutex(g_session.lock);
    snprintf(account, sizeof account, "%s", g_session.did);
    SDL_UnlockMutex(g_session.lock);
-   if (strcmp(g_session.unsent.account, account) != 0 ||
-       strcmp(g_session.unsent.channel, in->target) != 0 ||
-       strcmp(g_session.unsent.text, in->text) != 0) {
+   bool again = strcmp(g_session.unsent.account, account) == 0 &&
+                strcmp(g_session.unsent.channel, in->target) == 0 &&
+                strcmp(g_session.unsent.text, in->text) == 0;
+   if (again && !unsent_is_fresh()) {
+      /* Too old to write again: see whether it arrived before minting anew.
+       * Without an answer nothing is written, and the key is kept. */
+      bool landed = false;
+      if (!fetch_messages(in->target, r, g_session.unsent.rkey, &landed)) {
+         return;
+      }
+      if (landed) {
+         g_session.unsent.text[0] = '\0';
+         r->ok = true;
+         return;
+      }
+      again = false;
+   }
+   if (!again) {
       char tid[WF_TID_LEN + 2];
       char stamp[MURMUR_STAMP_MAX];
       if (wf_tid_now(tid) != WF_OK ||
