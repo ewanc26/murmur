@@ -627,9 +627,9 @@ murmur_imagecache_create_sized(int max_dimension, murmur_image_fit fit,
       murmur_imagecache_destroy(cache);
       return NULL;
    }
-   if (cache->loader_count < MURMUR_IMAGECACHE_LOADERS) {
+   if (cache->loader_count < loaders) {
       MURMUR_LOGW("imagecache: %d of %d loaders started; images will be slower",
-                  cache->loader_count, MURMUR_IMAGECACHE_LOADERS);
+                  cache->loader_count, loaders);
    }
 
    return cache;
