@@ -25,10 +25,10 @@ GX2, VPAD or the network is not — that is what the hardware pass is for.
 ## Running
 
 ```sh
-make -C tests            # sweep + link check + unit tests + pairing check
+make -C tests            # sweep + link check + unit tests + pairing and send checks
 make -C tests sweep      # compile sweep only
 make -C tests linkcheck  # link the Wolfram configuration
-make -C tests pairing    # how the OAuth-node client is set up
+make -C tests pairing    # OAuth-node client set-up and send retries
                          # skipped with no host Wolfram build, fails with a static-only one
 make -C tests check      # unit tests only
 ```

@@ -129,7 +129,7 @@ Murmur follows the same commit conventions as Wolfram and Cobalt (see that repo'
 
 ## 9. Testing & Verification
 
-- `make test` (= `make -C tests all`) runs the compile sweep with and without Wolfram, the link check against a host Wolfram build, the OAuth-node client check (`tests/pairing_main.c`, which is skipped with no host Wolfram build and fails with a static-only one) and the unit tests. CI also runs `tools/check-shared-logic.sh` and builds the WUHB with devkitPPC.
+- `make test` (= `make -C tests all`) runs the compile sweep with and without Wolfram, the link check against a host Wolfram build, the OAuth-node client and send-retry checks (`tests/pairing_main.c`, `tests/send_main.c`, which are skipped with no host Wolfram build and fails with a static-only one) and the unit tests. CI also runs `tools/check-shared-logic.sh` and builds the WUHB with devkitPPC.
 - Unit-test every pure function in `atproto/colibri.c` and `cache/colibri_cache.c` when you change it. Nothing that talks to Colibri is tested on the host: there is no mock of Colibri's AppView.
 - `make -C tests mockup` draws every screen with the real app and renderer from invented data, on both surfaces and in Off-TV Play, and fails if a screen does not open. It marks the session signed in and fills the SD card cache directly, so it needs no network and no Wolfram build. `python3 tools/make-mockups.py` turns the frames into `docs/mockups/*.png`. When a screen changes visibly, regenerate both and look at them before opening the PR; the guide shows them. They are mockups, never a substitute for the console.
 - Cemu needs `otp.bin` and `seeprom.bin` to go online at all. Without them Murmur waits at the network gate; that is not a Murmur bug.

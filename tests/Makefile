@@ -216,6 +216,7 @@ endif
 # that has only the static archive fails, rather than passing unchecked.
 #---------------------------------------------------------------------------------
 PAIRING_BIN := $(OUT)/murmur-pairing
+SEND_BIN := $(OUT)/murmur-send
 WOLFRAM_SHARED_LIB := $(filter-out %.a,$(HAVE_WOLFRAM_LIB))
 
 pairing:
@@ -234,6 +235,15 @@ else
 		-Wl,-rpath,$(abspath $(WOLFRAM_HOST_BUILD)) \
 		-Wl,-rpath,$(abspath $(dir $(WOLFRAM_CJSON)))
 	@./$(PAIRING_BIN) $(OUT)/pairing-data
+	@rm -rf $(OUT)/send-data
+	@mkdir -p $(OUT)/send-data
+	@$(CC) $(CFLAGS) -DMURMUR_HAS_WOLFRAM=1 -DMURMUR_E2E_HOST=1 -I$(WOLFRAM_ROOT)/include \
+		$(CJSON_CFLAGS) -o $(SEND_BIN) \
+		send_main.c linkcheck_stubs.c host_stubs.c $(LINK_SOURCES) \
+		$(WOLFRAM_SHARED_LIB) $(WOLFRAM_CJSON) $(LDLIBS) \
+		-Wl,-rpath,$(abspath $(WOLFRAM_HOST_BUILD)) \
+		-Wl,-rpath,$(abspath $(dir $(WOLFRAM_CJSON)))
+	@./$(SEND_BIN) $(OUT)/send-data
 endif
 
 #---------------------------------------------------------------------------------
