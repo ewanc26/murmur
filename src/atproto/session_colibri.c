@@ -255,10 +255,23 @@ murmur_session_run_channels(const murmur_job_input *in, murmur_job_result *r,
 
 /* --- Messages --- */
 
-/* Fetch the newest page of `channel` into the shared window and the cache.
- * Shared by the messages job and the refresh after a send. */
 static bool
-fetch_messages(const char *channel, murmur_job_result *r)
+holds(const murmur_message_list *list, const char *author, const char *rkey)
+{
+   for (int i = 0; i < list->count; i++) {
+      if (strcmp(list->items[i].rkey, rkey) == 0 &&
+          strcmp(list->items[i].author_did, author) == 0) {
+         return true;
+      }
+   }
+   return false;
+}
+
+/* Fetch the newest page of `channel` into the shared window and the cache.
+ * Shared by the messages job and the reads around a send. With `rkey`, also
+ * says whether this account's record of that key is on the page. */
+static bool
+fetch_messages(const char *channel, murmur_job_result *r, const char *rkey, bool *found)
 {
    const wf_xrpc_param params[] = { { "channel", channel }, { "limit", MESSAGE_PAGE } };
    wf_response resp;
@@ -293,6 +306,9 @@ fetch_messages(const char *channel, murmur_job_result *r)
    snprintf(account, sizeof account, "%s", g_session.did);
    SDL_UnlockMutex(g_session.lock);
 
+   if (rkey) {
+      *found = holds(list, account, rkey);
+   }
    murmur_colibri_cache_save_messages(account, list);
    free(list);
    return true;
@@ -303,7 +319,7 @@ murmur_session_run_messages(const murmur_job_input *in, murmur_job_result *r,
                             murmur_auth_state *state)
 {
    (void) state;
-   if (signed_in(r) && fetch_messages(in->target, r)) {
+   if (signed_in(r) && fetch_messages(in->target, r, NULL, NULL)) {
       r->ok = true;
    }
 }
@@ -356,15 +372,30 @@ murmur_session_run_send(const murmur_job_input *in, murmur_job_result *r,
       return;
    }
 
-   /* The record key is minted here, once, so a retry on the other host writes
-    * the same record rather than a second copy. */
-   char rkey[WF_TID_LEN + 2];
-   char created_at[MURMUR_STAMP_MAX];
-   if (wf_tid_now(rkey) != WF_OK ||
-       wf_time_format_rfc3339(murmur_time_now(), created_at, sizeof created_at) != WF_OK) {
-      murmur_session_set_message(r, "The console's clock could not be read.");
-      return;
+   /* The record key is minted once per message, so a retry, on the other
+    * host or by pressing Y again, writes the same record, not a second copy. */
+   char account[MURMUR_DID_MAX];
+   SDL_LockMutex(g_session.lock);
+   snprintf(account, sizeof account, "%s", g_session.did);
+   SDL_UnlockMutex(g_session.lock);
+   if (strcmp(g_session.unsent.account, account) != 0 ||
+       strcmp(g_session.unsent.channel, in->target) != 0 ||
+       strcmp(g_session.unsent.text, in->text) != 0) {
+      char tid[WF_TID_LEN + 2];
+      char stamp[MURMUR_STAMP_MAX];
+      if (wf_tid_now(tid) != WF_OK ||
+          wf_time_format_rfc3339(murmur_time_now(), stamp, sizeof stamp) != WF_OK) {
+         murmur_session_set_message(r, "The console's clock could not be read.");
+         return;
+      }
+      snprintf(g_session.unsent.account, sizeof g_session.unsent.account, "%s", account);
+      snprintf(g_session.unsent.channel, sizeof g_session.unsent.channel, "%s", in->target);
+      snprintf(g_session.unsent.text, sizeof g_session.unsent.text, "%s", in->text);
+      snprintf(g_session.unsent.rkey, sizeof g_session.unsent.rkey, "%s", tid);
+      snprintf(g_session.unsent.created_at, sizeof g_session.unsent.created_at, "%s", stamp);
    }
+   const char *rkey = g_session.unsent.rkey;
+   const char *created_at = g_session.unsent.created_at;
 
    if (!g_session.host_mode_known) {
       refresh_host_mode();
@@ -405,11 +436,23 @@ murmur_session_run_send(const murmur_job_input *in, murmur_job_result *r,
    publish_after();
 
    if (st != WF_OK) {
-      fail(r, st, &resp, MURMUR_JOB_SEND);
+      /* The answer may have been lost, or this key refused because an earlier
+       * try landed. The channel says which. */
+      bool landed = false;
+      murmur_job_result check;
+      memset(&check, 0, sizeof check);
+      if (fetch_messages(in->target, &check, rkey, &landed) && landed) {
+         MURMUR_LOGI("colibri: the send had arrived");
+         g_session.unsent.text[0] = '\0';
+         r->ok = true;
+      } else {
+         fail(r, st, &resp, MURMUR_JOB_SEND);
+      }
       wf_response_free(&resp);
       return;
    }
    wf_response_free(&resp);
+   g_session.unsent.text[0] = '\0';
    MURMUR_LOGI("colibri: message sent via %s", via_pds ? "the PDS" : "the AppView");
 
    /* The send succeeded whatever the refresh does; a failed refresh only
@@ -417,7 +460,7 @@ murmur_session_run_send(const murmur_job_input *in, murmur_job_result *r,
    r->ok = true;
    murmur_job_result refresh;
    memset(&refresh, 0, sizeof refresh);
-   if (!fetch_messages(in->target, &refresh)) {
+   if (!fetch_messages(in->target, &refresh, NULL, NULL)) {
       murmur_session_set_message(r, "Sent. Press + to refresh.");
    }
 }

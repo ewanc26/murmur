@@ -119,6 +119,17 @@ typedef struct {
     wf_colibri_host_mode host_mode;
     bool host_mode_known;
 
+    /* Worker-only: the last message that was not confirmed as sent. Sending
+     * the same words to the same channel again reuses its record key, so a
+     * write whose answer was lost cannot become two messages. */
+    struct {
+        char account[MURMUR_DID_MAX];
+        char channel[MURMUR_SPACE_REF_MAX];
+        char text[MURMUR_MESSAGE_TEXT_MAX];
+        char rkey[32];
+        char created_at[40];
+    } unsent;
+
 #ifdef MURMUR_HAS_WOLFRAM
     /* Owned by the worker while a job runs; only touched off-thread when idle. */
     wf_agent *wf;
