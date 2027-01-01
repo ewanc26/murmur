@@ -31,7 +31,7 @@ the GitHub release notes, so keep the `## [x.y.z] - date` headings exact.
 
 ### Fixed
 
-- Pressing Y again after a message failed to send no longer risks posting it twice, and a message the server took without answering is now shown as sent.
+- Pressing Y again after a message failed to send no longer risks posting it twice, and a message the server took without answering is now shown as sent. ([#81](https://github.com/ewanc26/murmur/pull/81))
 - The log no longer warns that image loaders failed to start when a cache only asked for one, and the memory report shows the total in Cemu as well. ([#79](https://github.com/ewanc26/murmur/pull/79))
 - Signing out now says so if the QR-code sign-in's key file could not be erased, instead of reporting a clean card. A key file left as all zeros by an interrupted erase is replaced at the next sign-in, but while a saved session may depend on it, it is kept until you sign out, and a session an earlier build sealed under one still reads. ([#77](https://github.com/ewanc26/murmur/pull/77))
 
