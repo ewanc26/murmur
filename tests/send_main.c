@@ -28,6 +28,8 @@ static int stored;
 static bool lose_answer, unreachable;
 /* The link goes as soon as a write has landed. */
 static bool drop_after_write;
+/* The channel does not list the newest record yet. */
+static bool slow_index;
 
 static wf_status
 reply(wf_response *out, wf_status st, long http, const char *body)
@@ -57,13 +59,18 @@ wf_xrpc_procedure_via(wf_xrpc_client *client, const char *proxy_did, const char 
       return reply(out, WF_ERR_NETWORK, 0, NULL);
    }
    cJSON *root = cJSON_Parse(json_body);
-   const char *rkey = field(root, "rkey");
-   const char *text = field(cJSON_GetObjectItemCaseSensitive(root, "record"), "text");
+   /* The PDS takes a record; the AppView takes a list of writes. */
+   const cJSON *write = cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(root, "writes"), 0);
+   const char *rkey = field(write ? write : root, "rkey");
+   const char *text =
+      field(cJSON_GetObjectItemCaseSensitive(write ? write : root, write ? "value" : "record"),
+            "text");
    for (int i = 0; i < stored; i++) {
       if (strcmp(records[i].rkey, rkey) == 0) {
          cJSON_Delete(root);
          return reply(out, WF_ERR_HTTP, 400,
-                      "{\"error\":\"InvalidRequest\",\"message\":\"Record already exists\"}");
+                      "{\"error\":\"InvalidRequest\","
+                      "\"message\":\"Something with that ID already exists.\"}");
       }
    }
    if (stored < 16) {
@@ -94,7 +101,7 @@ wf_xrpc_query_params_via(wf_xrpc_client *client, const char *proxy_did, const ch
    }
    static char body[8192];
    size_t n = (size_t) snprintf(body, sizeof body, "{\"messages\":[");
-   for (int i = stored - 1; i >= 0; i--) {
+   for (int i = stored - 1 - (slow_index ? 1 : 0); i >= 0; i--) {
       n += (size_t) snprintf(body + n, sizeof body - n,
          "{\"uri\":\"at://" ACCOUNT "/x/%s\",\"rkey\":\"%s\",\"text\":\"%s\","
          "\"createdAt\":\"2026-01-01T00:00:00Z\",\"author\":{\"did\":\"" ACCOUNT "\"}}%s",
@@ -121,6 +128,13 @@ send(const char *channel, const char *text)
       SDL_Delay(10);
    }
    return false;
+}
+
+static void
+backdate(void)
+{
+   snprintf(g_session.unsent.created_at, sizeof g_session.unsent.created_at, "%s",
+            "2000-01-01T00:00:00Z");
 }
 
 int
@@ -174,6 +188,49 @@ main(int argc, char **argv)
    CHECK(stored == 5);
    CHECK(send(OTHER, "four"));
    CHECK(stored == 6);
+
+   /* Not listed yet when read back: the next try finds it. */
+   slow_index = true;
+   lose_answer = true;
+   CHECK(!send(CHANNEL, "five"));
+   slow_index = false;
+   lose_answer = false;
+   CHECK(send(CHANNEL, "five"));
+   CHECK(stored == 7);
+
+   /* The AppView's write shape, as for an account it hosts. */
+   g_session.host_mode = WF_COLIBRI_HOST_POLYFILL;
+   lose_answer = true;
+   drop_after_write = true;
+   CHECK(!send(CHANNEL, "six"));
+   drop_after_write = false;
+   unreachable = false;
+   lose_answer = false;
+   CHECK(send(CHANNEL, "six"));
+   CHECK(stored == 8);
+
+   /* Long after the try: an old key is looked for, never written again. */
+   lose_answer = true;
+   drop_after_write = true;
+   CHECK(!send(CHANNEL, "seven"));
+   drop_after_write = false;
+   unreachable = false;
+   lose_answer = false;
+   backdate();
+   CHECK(send(CHANNEL, "seven"));
+   CHECK(stored == 9);
+
+   unreachable = true;
+   CHECK(!send(CHANNEL, "eight"));
+   backdate();
+   CHECK(!send(CHANNEL, "eight"));
+   unreachable = false;
+   char old_key[32];
+   snprintf(old_key, sizeof old_key, "%s", g_session.unsent.rkey);
+   SDL_Delay(2);
+   CHECK(send(CHANNEL, "eight"));
+   CHECK(stored == 10);
+   CHECK(strcmp(records[9].rkey, old_key) != 0);
 
    murmur_session_shutdown();
    printf("%d checks, %d failures\n", checks, failures);
